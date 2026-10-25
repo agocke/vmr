@@ -14,9 +14,14 @@ using Microsoft.Build.Utilities;
 
 namespace Microsoft.DotNet.Arcade.Sdk;
 
-public sealed class GenerateResxSource : Microsoft.Build.Utilities.Task
+[MSBuildDeclaredIOTask]
+[MSBuildMultiThreadableTask]
+public sealed class GenerateResxSource : Task, IMultiThreadableTask
 {
     private const int maxDocCommentLength = 256;
+
+    /// <summary>Injected by MSBuild so paths resolve against the project directory in multithreaded builds.</summary>
+    public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
 
     /// <summary>
     /// Language of source file to generate.  Supported languages: CSharp, VisualBasic
@@ -63,6 +68,16 @@ public sealed class GenerateResxSource : Microsoft.Build.Utilities.Task
 
     [Required]
     public string OutputPath { get; set; }
+
+    /// <summary>
+    /// Exact file inputs for this invocation. This declaration does not affect task execution.
+    /// </summary>
+    public ITaskItem[] DeclaredInputs { get; set; }
+
+    /// <summary>
+    /// Exact persistent file outputs for this invocation. This declaration does not affect task execution.
+    /// </summary>
+    public ITaskItem[] DeclaredOutputs { get; set; }
 
     private enum Lang
     {
