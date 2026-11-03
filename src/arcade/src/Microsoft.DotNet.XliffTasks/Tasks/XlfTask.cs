@@ -8,7 +8,7 @@ using XliffTasks.Model;
 
 namespace XliffTasks.Tasks;
 
-public abstract class XlfTask : Task
+public abstract class XlfTask : Task, IMultiThreadableTask
 {
     /// <summary>
     /// The language of the neutral (language-agnostic) .xlf file, which is handed to the
@@ -23,6 +23,13 @@ public abstract class XlfTask : Task
     internal XlfTask()
     {
     }
+
+    /// <summary>Injected by MSBuild so paths resolve against the project directory in multithreaded builds.</summary>
+    public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
+
+    public ITaskItem[] DeclaredInputs { get; set; }
+
+    public ITaskItem[] DeclaredOutputs { get; set; }
 
     public sealed override bool Execute()
     {
@@ -128,4 +135,3 @@ public abstract class XlfTask : Task
         return $"../{Path.GetFileName(sourcePath)}";
     }
 }
-
