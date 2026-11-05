@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -27,8 +28,13 @@ namespace Microsoft.DotNet.Build.Tasks.Templating;
 /// </code>
 /// </example>
 /// </summary>
-public class GenerateFileFromTemplate : Microsoft.Build.Utilities.Task
+[MSBuildMultiThreadableTask]
+[MSBuildDeclaredIOTask]
+public class GenerateFileFromTemplate : Task, IMultiThreadableTask
 {
+    /// <summary>Injected by MSBuild so paths resolve against the project directory in multithreaded builds.</summary>
+    public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
+
     /// <summary>
     /// The template file using the variable syntax <c>${VarName}</c>.
     /// If your template file needs to output this format, you can escape the dollar sign with a backtick e.g. <c>`${NotReplaced}</c>.
@@ -58,6 +64,10 @@ public class GenerateFileFromTemplate : Microsoft.Build.Utilities.Task
     /// </summary>
     public bool SkipUnchanged { get; set; }
 
+    public ITaskItem[] DeclaredInputs { get; set; }
+
+    public ITaskItem[] DeclaredOutputs { get; set; }
+
     /// <summary>
     /// The destination for the generated file resolved by this task.
     /// </summary>
@@ -66,16 +76,31 @@ public class GenerateFileFromTemplate : Microsoft.Build.Utilities.Task
 
     public override bool Execute()
     {
-        ResolvedOutputPath = Path.GetFullPath(OutputPath.Replace('\\', '/'));
+        // GetAbsolutePath deliberately does not canonicalize, but this output property was
+        // produced by Path.GetFullPath, which also resolved "." and ".." and turned the forward
+        // slashes substituted just above back into the platform separator.
+        AbsolutePath resolvedOutputPath = TaskEnvironment.GetAbsolutePath(OutputPath.Replace('\\', '/')).GetCanonicalForm();
+        ResolvedOutputPath = resolvedOutputPath;
 
-        if (!File.Exists(TemplateFile))
+        AbsolutePath templateFile = TaskEnvironment.GetAbsolutePath(TemplateFile);
+        if (DeclaredInputs is not null || DeclaredOutputs is not null)
+        {
+            templateFile = templateFile.GetCanonicalForm();
+        }
+
+        if (!ValidateDeclaredFiles(templateFile, resolvedOutputPath))
+        {
+            return false;
+        }
+
+        if (!File.Exists(templateFile))
         {
             Log.LogError($"File {TemplateFile} does not exist");
             return false;
         }
 
         IDictionary<string, string> values = MSBuildListSplitter.GetNamedProperties(Properties, Log);
-        string template = File.ReadAllText(TemplateFile);
+        string template = File.ReadAllText(templateFile);
 
         string result = Replace(template, values);
 
@@ -83,24 +108,49 @@ public class GenerateFileFromTemplate : Microsoft.Build.Utilities.Task
         // to determine whether the on-disk bytes would actually change.
         byte[] resultBytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(result);
 
-        if (SkipUnchanged && FileContentsMatch(ResolvedOutputPath, resultBytes))
+        if (SkipUnchanged && FileContentsMatch(resolvedOutputPath, resultBytes))
         {
             Log.LogMessage(MessageImportance.Low, $"Skipping unchanged file {ResolvedOutputPath}");
             return !Log.HasLoggedErrors;
         }
 
-        string directory = Path.GetDirectoryName(ResolvedOutputPath);
+        string directory = Path.GetDirectoryName(resolvedOutputPath);
         if (!string.IsNullOrEmpty(directory))
         {
             Directory.CreateDirectory(directory);
         }
 
-        File.WriteAllBytes(ResolvedOutputPath, resultBytes);
+        File.WriteAllBytes(resolvedOutputPath, resultBytes);
 
         return !Log.HasLoggedErrors;
     }
 
-    private static bool FileContentsMatch(string path, byte[] expectedBytes)
+    private bool ValidateDeclaredFiles(AbsolutePath templateFile, AbsolutePath outputPath)
+    {
+        if (DeclaredInputs is null && DeclaredOutputs is null)
+        {
+            return true;
+        }
+
+        StringComparer comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        if (DeclaredInputs is null || DeclaredInputs.Length != 1
+            || !comparer.Equals(templateFile.Value, TaskEnvironment.GetAbsolutePath(DeclaredInputs[0].ItemSpec).GetCanonicalForm().Value))
+        {
+            Log.LogError("DeclaredInputs must contain exactly TemplateFile.");
+            return false;
+        }
+
+        if (DeclaredOutputs is null || DeclaredOutputs.Length != 1
+            || !comparer.Equals(outputPath.Value, TaskEnvironment.GetAbsolutePath(DeclaredOutputs[0].ItemSpec.Replace('\\', '/')).GetCanonicalForm().Value))
+        {
+            Log.LogError("DeclaredOutputs must contain exactly OutputPath.");
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool FileContentsMatch(AbsolutePath path, byte[] expectedBytes)
     {
         var fileInfo = new FileInfo(path);
         if (!fileInfo.Exists || fileInfo.Length != expectedBytes.Length)
@@ -209,4 +259,3 @@ public class GenerateFileFromTemplate : Microsoft.Build.Utilities.Task
         return sb.ToString();
     }
 }
-
