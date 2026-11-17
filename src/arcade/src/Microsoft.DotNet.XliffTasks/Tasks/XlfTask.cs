@@ -5,6 +5,7 @@ using Microsoft.Build.Utilities;
 using System;
 using System.IO;
 using XliffTasks.Model;
+using Microsoft.Build.Framework;
 
 namespace XliffTasks.Tasks;
 
@@ -47,7 +48,11 @@ public abstract class XlfTask : Task, IMultiThreadableTask
 
     protected abstract void ExecuteCore();
 
-    internal static TranslatableDocument LoadSourceDocument(string path, string format)
+    internal static TranslatableDocument LoadSourceDocument(AbsolutePath path, string format)
+        => LoadSourceDocument(path, path, format);
+
+    internal static TranslatableDocument LoadSourceDocument(
+        AbsolutePath logicalPath, AbsolutePath inputPath, string format)
     {
         TranslatableDocument document;
 
@@ -75,21 +80,25 @@ public abstract class XlfTask : Task, IMultiThreadableTask
         {
             throw new BuildErrorException($"Unknown source file format '{format}'.")
             {
-                RelatedFile = path
+                RelatedFile = logicalPath
             };
         }
 
-        document.Load(path);
+        document.Load(new FileInfo(inputPath));
         return document;
     }
 
-    internal static XlfDocument LoadXlfDocument(string path, string language = null, bool createIfNonExistent = false)
+    internal static XlfDocument LoadXlfDocument(AbsolutePath path, string language = null, bool createIfNonExistent = false)
+        => LoadXlfDocument(path, path, language, createIfNonExistent);
+
+    internal static XlfDocument LoadXlfDocument(
+        AbsolutePath logicalPath, AbsolutePath inputPath, string language = null, bool createIfNonExistent = false)
     {
         XlfDocument document = new();
 
-        if (File.Exists(path))
+        if (File.Exists(inputPath))
         {
-            document.Load(path);
+            document.Load(new FileInfo(inputPath));
         }
         else if (createIfNonExistent)
         {
@@ -98,7 +107,8 @@ public abstract class XlfTask : Task, IMultiThreadableTask
         }
         else
         {
-            throw new FileNotFoundException($"File not found: {path}", path);
+            throw new FileNotFoundException(
+                $"File not found: {logicalPath}", logicalPath.GetCanonicalForm());
         }
 
         return document;
