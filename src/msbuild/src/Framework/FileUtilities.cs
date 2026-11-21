@@ -727,10 +727,11 @@ namespace Microsoft.Build.Framework
             var comparisonType = StringComparison.Ordinal;
 
             // Don't bother with arrays or properties or network paths, or those that
-            // have no slashes.
+            // have no backslashes.
             if (NativeMethods.IsWindows || string.IsNullOrEmpty(value)
                 || value.StartsWith("$(", comparisonType) || value.StartsWith("@(", comparisonType)
-                || value.StartsWith("\\\\", comparisonType))
+                || value.StartsWith("\\\\", comparisonType)
+                || value.IndexOf('\\') == -1)
             {
                 return value;
             }
@@ -754,17 +755,22 @@ namespace Microsoft.Build.Framework
                 return value;
             }
 
-            // Don't bother with arrays or properties or network paths.
-            if (value.Length >= 2)
+            // Don't bother with arrays or properties or network paths, or those that
+            // have no backslashes.
+            var span = value.Span;
+            if (span.Length >= 2)
             {
-                var span = value.Span;
-
                 // The condition is equivalent to span.StartsWith("$(") || span.StartsWith("@(") || span.StartsWith("\\\\")
                 if ((span[1] == '(' && (span[0] == '$' || span[0] == '@')) ||
                     (span[1] == '\\' && span[0] == '\\'))
                 {
                     return value;
                 }
+            }
+
+            if (span.IndexOf('\\') == -1)
+            {
+                return value;
             }
 
             // For Unix-like systems, we may want to convert backslashes to slashes
