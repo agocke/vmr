@@ -351,7 +351,7 @@ internal sealed class HardenedTargetValidator
                 target.Location,
                 $"target '{target.Name}'");
 
-            LegacyCallTargetScope? callTargetScope = ContainsCallTarget(target)
+            LegacyCallTargetScope? callTargetScope = ContainsActiveCallTarget(target)
                 ? new LegacyCallTargetScope(CaptureState())
                 : null;
             List<FailureState> failureStates;
@@ -767,7 +767,8 @@ internal sealed class HardenedTargetValidator
                         target,
                         visitedTargets,
                         callTargetScope,
-                        batchingState));
+                        batchingState,
+                        collectFailureStates: false));
             return [];
         }
 
@@ -783,7 +784,8 @@ internal sealed class HardenedTargetValidator
                     target,
                     visitedTargets,
                     callTargetScope,
-                    batchingState));
+                    batchingState,
+                    collectFailureStates: true));
 
         return MaterializeTaskFailureStates(
             task,
@@ -798,7 +800,8 @@ internal sealed class HardenedTargetValidator
         ProjectTargetInstance target,
         HashSet<string> visitedTargets,
         LegacyCallTargetScope? callTargetScope,
-        ValueState taskBatchingState)
+        ValueState taskBatchingState,
+        bool collectFailureStates)
     {
         ConditionValidationResult taskConditionResult = ValidateCondition(
             task,
@@ -812,7 +815,7 @@ internal sealed class HardenedTargetValidator
             return new TaskValidationResult(
                 CanStopOnFailure: false,
                 Executed: false,
-                callTargetScope?.Clone());
+                collectFailureStates ? callTargetScope?.Clone() : null);
         }
 
         ExpressionValidationResult continueOnErrorResult = ValidateExpression(
@@ -1162,7 +1165,7 @@ internal sealed class HardenedTargetValidator
         return new TaskValidationResult(
             canStopOnFailure,
             Executed: !zeroIOTaskExecuted && !isConstructionMSBuild,
-            callTargetScope?.Clone());
+            collectFailureStates ? callTargetScope?.Clone() : null);
     }
 
     private bool CanTaskStopOnFailure(
@@ -1353,7 +1356,7 @@ internal sealed class HardenedTargetValidator
         }
         finally
         {
-            callTargetScope.CalledState = CaptureState();
+            callTargetScope.CalledState = new ValidatorState(ValidationLookup);
             _activeMetadata = callerMetadata;
             RestoreState(callerState);
         }
@@ -1368,9 +1371,25 @@ internal sealed class HardenedTargetValidator
             return;
         }
 
-        RestoreState(
-            CompleteLegacyCallTargetScope(
-                new FailureState(CaptureBranchState(), callTargetScope.Clone())));
+        ValidatorState callerState = new(ValidationLookup);
+        ValidatorState mergedState = callTargetScope.CalledState;
+        foreach (string propertyName in callTargetScope.CallerAssignedProperties)
+        {
+            mergedState.Context.CopyPropertyFrom(callerState.Context, propertyName);
+        }
+
+        foreach (string itemType in callTargetScope.CallerAssignedItemTypes)
+        {
+            ProjectItemInstance[] callerItems = [.. callerState.Lookup.GetItems(itemType)];
+            mergedState.Lookup.RemoveItems(itemType, [.. mergedState.Lookup.GetItems(itemType)]);
+            foreach (ProjectItemInstance item in callerItems)
+            {
+                mergedState.Lookup.AddNewItem(item.DeepClone());
+            }
+            mergedState.Context.CopyItemFrom(callerState.Context, itemType);
+        }
+
+        RestoreState(mergedState);
     }
 
     private ValidatorState CaptureState()
@@ -3903,18 +3922,109 @@ internal sealed class HardenedTargetValidator
         }
     }
 
-    private static bool ContainsCallTarget(ProjectTargetInstance target)
+    private bool ContainsActiveCallTarget(ProjectTargetInstance target)
     {
+        bool hasCallTarget = false;
         foreach (ProjectTargetInstanceChild child in target.Children)
         {
             if (child is ProjectTaskInstance task &&
                 MSBuildNameIgnoreCaseComparer.Default.Equals(task.Name, "CallTarget"))
             {
-                return true;
+                hasCallTarget = true;
+                break;
+            }
+        }
+
+        if (!hasCallTarget)
+        {
+            return false;
+        }
+
+        HashSet<string>? assignedProperties = null;
+        foreach (ProjectTargetInstanceChild child in target.Children)
+        {
+            switch (child)
+            {
+                case ProjectPropertyGroupTaskInstance propertyGroup:
+                    foreach (ProjectPropertyGroupTaskPropertyInstance property in propertyGroup.Properties)
+                    {
+                        (assignedProperties ??= new HashSet<string>(MSBuildNameIgnoreCaseComparer.Default))
+                            .Add(property.Name);
+                    }
+                    break;
+
+                case ProjectTaskInstance task when MSBuildNameIgnoreCaseComparer.Default.Equals(task.Name, "CallTarget"):
+                    if (!IsProvablyFalseCallTargetCondition(task.Condition, assignedProperties))
+                    {
+                        return true;
+                    }
+                    break;
+
+                case ProjectTaskInstance task:
+                    assignedProperties ??= new HashSet<string>(MSBuildNameIgnoreCaseComparer.Default);
+                    assignedProperties.Add(ReservedPropertyNames.lastTaskResult);
+                    foreach (ProjectTaskInstanceChild output in task.Outputs)
+                    {
+                        if (output is ProjectTaskOutputPropertyInstance outputProperty)
+                        {
+                            assignedProperties.Add(outputProperty.PropertyName);
+                        }
+                    }
+                    break;
             }
         }
 
         return false;
+    }
+
+    private bool IsProvablyFalseCallTargetCondition(string condition, HashSet<string>? assignedProperties)
+    {
+        if (string.IsNullOrEmpty(condition) ||
+            _activeMetadata is not null ||
+            condition.AsSpan().IndexOfAny('@', '%') >= 0 ||
+            condition.Contains("$([", StringComparison.Ordinal) ||
+            condition.Contains("$(registry:", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        int propertyStart = condition.IndexOf("$(", StringComparison.Ordinal);
+        while (propertyStart >= 0)
+        {
+            int propertyEnd = condition.IndexOf(')', propertyStart + 2);
+            if (propertyEnd < 0)
+            {
+                return false;
+            }
+
+            string propertyName = condition.Substring(propertyStart + 2, propertyEnd - propertyStart - 2).Trim();
+            if (propertyName.Length == 0 ||
+                propertyName.AsSpan().IndexOfAny(['$', '(', ')', '.', '[', ']']) >= 0 ||
+                (assignedProperties is not null && assignedProperties.Contains(propertyName)) ||
+                !Context.GetProperty(propertyName).IsStatic)
+            {
+                return false;
+            }
+
+            propertyStart = condition.IndexOf("$(", propertyEnd + 1, StringComparison.Ordinal);
+        }
+
+        try
+        {
+            return !ConditionEvaluator.EvaluateCondition(
+                condition,
+                ParserOptions.AllowProperties,
+                ConcreteExpander,
+                ExpanderOptions.ExpandProperties,
+                ProjectDirectory,
+                ElementLocation.EmptyLocation,
+                FileSystems.Default,
+                loggingContext: null);
+        }
+        catch (Exception ex) when (!ExceptionHandling.NotExpectedException(ex))
+        {
+            return false;
+        }
     }
 
     private bool ValidateProhibitedFunctions(

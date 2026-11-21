@@ -180,7 +180,7 @@ internal sealed class HardenedActionGraph
             Require(!_environment.ContainsKey(variable),
                 $"the launcher-owned {variable} in the captured task environment");
         }
-        _readSandbox = ActionReadSandbox.Create(project, _environment);
+        _readSandbox = ActionReadSandbox.Create(project, _environment, parent?._readSandbox);
         if (parent is not null)
         {
             Require(FileUtilities.PathsEqual(_destination, parent._destination) &&
@@ -191,8 +191,6 @@ internal sealed class HardenedActionGraph
                 _hostArchitecture == parent._hostArchitecture &&
                 _hostRuntimeIdentifier == parent._hostRuntimeIdentifier,
                 "a child project changing action graph destination, hosts, or host context");
-            Require(_readSandbox?.Configuration == parent._readSandbox?.Configuration,
-                "a child project changing the action read sandbox");
             Require(_environment.Count == parent._environment.Count,
                 "a child project changing the action environment");
             foreach (KeyValuePair<string, string> variable in _environment)
@@ -200,19 +198,28 @@ internal sealed class HardenedActionGraph
                 Require(parent._environment.TryGetValue(variable.Key, out string? value) && value == variable.Value,
                     "a child project changing the action environment");
             }
+            Require(_readSandbox?.Configuration == parent._readSandbox?.Configuration,
+                "a child project changing the action read sandbox");
         }
 
         _actions = parent?._actions ?? [];
         _requiredOutputDirectories = parent?._requiredOutputDirectories ?? new(FileUtilities.PathComparer);
         _validators = parent?._validators ?? [];
         Require(!NativeMethodsShared.IsWindows, "Windows action command quoting");
-        Require(Path.IsPathRooted(_host) && File.Exists(_host), "a missing or nonabsolute MSBuildActionTaskHost");
-        Require(Path.IsPathRooted(_dotnet) && File.Exists(_dotnet), "a missing or nonabsolute MSBuildActionDotNetHost");
-        if (_nativeHost.Length != 0)
+        if (parent is null)
         {
-            Require(Path.IsPathRooted(_nativeHost) && File.Exists(_nativeHost) && File.Exists(_nativeHost + ".json"),
-                "a missing or nonabsolute MSBuildNativeActionTaskHost or its catalog");
-            _nativeCatalog = parent?._nativeCatalog ?? new NativeTaskHostCatalog(_nativeHost);
+            Require(Path.IsPathRooted(_host) && File.Exists(_host), "a missing or nonabsolute MSBuildActionTaskHost");
+            Require(Path.IsPathRooted(_dotnet) && File.Exists(_dotnet), "a missing or nonabsolute MSBuildActionDotNetHost");
+            if (_nativeHost.Length != 0)
+            {
+                Require(Path.IsPathRooted(_nativeHost) && File.Exists(_nativeHost) && File.Exists(_nativeHost + ".json"),
+                    "a missing or nonabsolute MSBuildNativeActionTaskHost or its catalog");
+                _nativeCatalog = new NativeTaskHostCatalog(_nativeHost);
+            }
+        }
+        else
+        {
+            _nativeCatalog = parent._nativeCatalog;
         }
     }
 
@@ -403,58 +410,92 @@ internal sealed class HardenedActionGraph
 
     internal Publication PreparePublication()
     {
+        HashSet<string> treeRoots = new(FileUtilities.PathComparer);
+        foreach (ActionInvocation action in _actions)
+        {
+            foreach (TreeOutput tree in action.Trees)
+            {
+                treeRoots.Add(tree.Root);
+            }
+        }
+
         Dictionary<string, int> producers = new(FileUtilities.PathComparer);
+        Dictionary<string, string> ownedByTrimmed = new(FileUtilities.PathComparer);
+        Dictionary<string, string> outputAncestors = new(FileUtilities.PathComparer);
         for (int i = 0; i < _actions.Count; i++)
         {
             foreach (string output in _actions[i].OwnedPaths())
             {
-                foreach (string existing in producers.Keys)
+                if (TryFindConflict(output, ownedByTrimmed, outputAncestors, out string? existing))
                 {
-                    Require(!Conflicts(existing, output), $"conflicting outputs '{existing}' and '{output}'");
+                    Require(false, $"conflicting outputs '{existing}' and '{output}'");
                 }
 
-                Require(!Conflicts(output, _destination) && !Conflicts(output, _destination + ".actions"),
-                    $"task output '{output}' overlapping graph metadata");
+                if (Conflicts(output, _destination) || Conflicts(output, _destination + ".actions"))
+                {
+                    Require(false, $"task output '{output}' overlapping graph metadata");
+                }
+
                 producers.Add(output, i);
+                string trimmed = Path.TrimEndingDirectorySeparator(output);
+                ownedByTrimmed[trimmed] = output;
+                for (string? parent = Path.GetDirectoryName(trimmed); parent is not null && parent.Length > 0; parent = Path.GetDirectoryName(parent))
+                {
+                    if (outputAncestors.ContainsKey(parent))
+                    {
+                        break;
+                    }
+
+                    outputAncestors.Add(parent, output);
+                }
             }
         }
 
-        if (_requiredOutputDirectories.Count > 0)
+        foreach (KeyValuePair<string, ElementLocation> requirement in _requiredOutputDirectories)
         {
-            HashSet<string> outputParents = new(FileUtilities.PathComparer);
-            foreach (string output in producers.Keys)
+            if (!outputAncestors.ContainsKey(requirement.Key) && !treeRoots.Contains(requirement.Key))
             {
-                string? parent = IsTreeRoot(output) ? output : Path.GetDirectoryName(output);
-                while (parent is not null && outputParents.Add(parent))
-                {
-                    parent = Path.GetDirectoryName(parent);
-                }
-            }
-
-            foreach (KeyValuePair<string, ElementLocation> requirement in _requiredOutputDirectories)
-            {
-                Require(outputParents.Contains(requirement.Key),
+                Require(false,
                     $"directory requirement '{requirement.Key}' without a declared file output beneath it; standalone directory effects are unsupported",
                     requirement.Value);
             }
         }
 
+        HashSet<string> verifiedExternalInputs = new(FileUtilities.PathComparer);
         for (int i = 0; i < _actions.Count; i++)
         {
             foreach (string input in _actions[i].ContentInputs(producers))
             {
                 if (producers.TryGetValue(input, out int producer))
                 {
-                    Require(!IsTreeRoot(input), $"directory-tree input '{input}'");
-                    Require(producer < i, $"in-place, cyclic, or forward-produced input '{input}'");
+                    if (treeRoots.Contains(input))
+                    {
+                        Require(false, $"directory-tree input '{input}'");
+                    }
+
+                    if (producer >= i)
+                    {
+                        Require(false, $"in-place, cyclic, or forward-produced input '{input}'");
+                    }
                 }
                 else
                 {
-                    Require(!_actions[i].RequiredProducers.Contains(input), $"input '{input}' requiring a declared producer");
-                    Require(File.Exists(input) && !Directory.Exists(input), $"missing regular-file input '{input}'");
-                    foreach (string output in producers.Keys)
+                    if (_actions[i].RequiredProducers.Contains(input))
                     {
-                        Require(!Conflicts(input, output), $"overlapping input/output paths '{input}' and '{output}'");
+                        Require(false, $"input '{input}' requiring a declared producer");
+                    }
+
+                    if (verifiedExternalInputs.Add(input))
+                    {
+                        if (!File.Exists(input) || Directory.Exists(input))
+                        {
+                            Require(false, $"missing regular-file input '{input}'");
+                        }
+
+                        if (TryFindConflict(input, ownedByTrimmed, outputAncestors, out string? conflictingOutput))
+                        {
+                            Require(false, $"overlapping input/output paths '{input}' and '{conflictingOutput}'");
+                        }
                     }
                 }
             }
@@ -468,6 +509,7 @@ internal sealed class HardenedActionGraph
         List<string> allOutputs = [];
         List<string> treeManifests = [];
         List<(string Path, byte[] Contents)> manifests = [];
+        Dictionary<string, string[]> toolDirectories = new(FileUtilities.PathComparer);
         for (int i = 0; i < _actions.Count; i++)
         {
             ActionInvocation action = _actions[i];
@@ -509,11 +551,11 @@ internal sealed class HardenedActionGraph
             {
                 tools.Add(_host);
                 tools.Add(_dotnet);
-                AddToolDirectory(tools, Path.GetDirectoryName(_host)!);
+                AddToolDirectory(tools, Path.GetDirectoryName(_host)!, toolDirectories);
             }
             if (!producers.ContainsKey(action.Assembly))
             {
-                AddToolDirectory(tools, Path.GetDirectoryName(action.Assembly)!);
+                AddToolDirectory(tools, Path.GetDirectoryName(action.Assembly)!, toolDirectories);
             }
             List<string> sortedTools = [.. tools];
             sortedTools.Sort(StringComparer.Ordinal);
@@ -580,22 +622,6 @@ internal sealed class HardenedActionGraph
         }
 
         return new Publication(_destination, ninja.ToString(), manifests);
-    }
-
-    private bool IsTreeRoot(string path)
-    {
-        foreach (ActionInvocation action in _actions)
-        {
-            foreach (TreeOutput tree in action.Trees)
-            {
-                if (FileUtilities.PathsEqual(tree.Root, path))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
     }
 
     internal sealed class Publication
@@ -717,19 +743,56 @@ internal sealed class HardenedActionGraph
         return keys;
     }
 
+    private static bool TryFindConflict(
+        string path,
+        Dictionary<string, string> ownedByTrimmed,
+        Dictionary<string, string> outputAncestors,
+        out string? existing)
+    {
+        string trimmed = Path.TrimEndingDirectorySeparator(path);
+        if (ownedByTrimmed.TryGetValue(trimmed, out existing) ||
+            outputAncestors.TryGetValue(trimmed, out existing))
+        {
+            return true;
+        }
+
+        for (string? parent = Path.GetDirectoryName(trimmed); parent is not null && parent.Length > 0; parent = Path.GetDirectoryName(parent))
+        {
+            if (ownedByTrimmed.TryGetValue(parent, out existing))
+            {
+                return true;
+            }
+        }
+
+        existing = null;
+        return false;
+    }
+
     private static bool Conflicts(string first, string second)
         => FileUtilities.PathsEqual(first, second)
             || first.StartsWith(second.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, FileUtilities.PathComparison)
             || second.StartsWith(first.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, FileUtilities.PathComparison);
 
-    private static void AddToolDirectory(HashSet<string> tools, string directory)
+    private static void AddToolDirectory(HashSet<string> tools, string directory, Dictionary<string, string[]> cache)
     {
-        foreach (string file in Directory.EnumerateFiles(directory))
+        if (!cache.TryGetValue(directory, out string[]? files))
         {
-            if (Path.GetExtension(file) is ".dll" or ".json" or ".so" or ".dylib")
+            List<string> discovered = [];
+            foreach (string file in Directory.EnumerateFiles(directory))
             {
-                tools.Add(file);
+                if (Path.GetExtension(file) is ".dll" or ".json" or ".so" or ".dylib")
+                {
+                    discovered.Add(file);
+                }
             }
+
+            files = [.. discovered];
+            cache.Add(directory, files);
+        }
+
+        foreach (string file in files)
+        {
+            tools.Add(file);
         }
     }
 

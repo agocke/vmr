@@ -13,6 +13,10 @@ namespace Microsoft.Build.Graph.Hardened;
 
 internal sealed class ActionReadSandbox
 {
+    private static readonly string[] s_propertyNames = ["MSBuildActionSandboxLauncher", "MSBuildActionSandboxReadFiles",
+        "MSBuildActionSandboxExecutableFiles", "MSBuildActionSandboxReadDirectories",
+        "MSBuildActionSandboxProcessFiles"];
+    private readonly string[] _rawPropertyValues;
     private readonly string[] _readFiles;
     private readonly string[] _executables;
     private readonly string[] _directories;
@@ -42,24 +46,25 @@ internal sealed class ActionReadSandbox
 
     private ActionReadSandbox(ProjectInstance project, IReadOnlyDictionary<string, string> environment)
     {
-        string[] names = ["MSBuildActionSandboxLauncher", "MSBuildActionSandboxReadFiles",
-            "MSBuildActionSandboxExecutableFiles", "MSBuildActionSandboxReadDirectories",
-            "MSBuildActionSandboxProcessFiles"];
-        foreach (string name in names)
+        _rawPropertyValues = new string[s_propertyNames.Length];
+        for (int i = 0; i < s_propertyNames.Length; i++)
         {
-            Check(project.GetPropertyValue(name).Length == 0 || project.GlobalProperties.ContainsKey(name),
+            string name = s_propertyNames[i];
+            string value = project.GetPropertyValue(name);
+            Check(value.Length == 0 || project.GlobalProperties.ContainsKey(name),
                 project, name + " must be a global construction input");
+            _rawPropertyValues[i] = value;
         }
 
         Check(project.GetPropertyValue(HardenedActionGraph.HostOSProperty) == "linux",
             project, "action read enforcement requires Linux");
-        Launcher = Absolute(project.GetPropertyValue(names[0]), project);
+        Launcher = Absolute(_rawPropertyValues[0], project);
         Check(File.Exists(Launcher) && !Directory.Exists(Launcher), project, "missing sandbox launcher");
-        _readFiles = Paths(names[1], directory: false);
-        _executables = Paths(names[2], directory: false);
-        _directories = Paths(names[3], directory: true);
+        _readFiles = Paths(_rawPropertyValues[1], directory: false);
+        _executables = Paths(_rawPropertyValues[2], directory: false);
+        _directories = Paths(_rawPropertyValues[3], directory: true);
         SortedSet<string> processFiles = new(StringComparer.Ordinal);
-        foreach (string path in ExpressionShredder.SplitSemiColonSeparatedList(project.GetPropertyValue(names[4])))
+        foreach (string path in ExpressionShredder.SplitSemiColonSeparatedList(_rawPropertyValues[4]))
         {
             Check(path is "/proc/self/maps" or "/proc/self/mountinfo", project,
                 "unsupported process-local sandbox runtime file: " + path);
@@ -83,10 +88,10 @@ internal sealed class ActionReadSandbox
             "read", .. _readFiles, "execute", .. _executables, "directory", .. _directories,
             "process", .. _processFiles]);
 
-        string[] Paths(string name, bool directory)
+        string[] Paths(string rawValue, bool directory)
         {
             SortedSet<string> paths = new(StringComparer.Ordinal);
-            foreach (string path in ExpressionShredder.SplitSemiColonSeparatedList(project.GetPropertyValue(name)))
+            foreach (string path in ExpressionShredder.SplitSemiColonSeparatedList(rawValue))
             {
                 string absolute = Absolute(path, project);
                 Check(directory ? Directory.Exists(absolute) : File.Exists(absolute) && !Directory.Exists(absolute),
@@ -99,8 +104,13 @@ internal sealed class ActionReadSandbox
         }
     }
 
-    internal static ActionReadSandbox? Create(ProjectInstance project, IReadOnlyDictionary<string, string> environment)
+    internal static ActionReadSandbox? Create(ProjectInstance project, IReadOnlyDictionary<string, string> environment, ActionReadSandbox? parentSandbox = null)
     {
+        if (parentSandbox is not null && parentSandbox.MatchesProjectProperties(project))
+        {
+            return parentSandbox;
+        }
+
         if (project.GetPropertyValue("MSBuildActionSandboxLauncher").Length != 0)
         {
             return new(project, environment);
@@ -112,6 +122,26 @@ internal sealed class ActionReadSandbox
             project.GetPropertyValue("MSBuildActionSandboxProcessFiles").Length == 0,
             project, "sandbox image settings require an explicit MSBuildActionSandboxLauncher");
         return null;
+    }
+
+    private bool MatchesProjectProperties(ProjectInstance project)
+    {
+        if (project.GetPropertyValue(HardenedActionGraph.HostOSProperty) != "linux")
+        {
+            return false;
+        }
+
+        for (int i = 0; i < s_propertyNames.Length; i++)
+        {
+            string name = s_propertyNames[i];
+            string value = project.GetPropertyValue(name);
+            if (value != _rawPropertyValues[i] || (value.Length != 0 && !project.GlobalProperties.ContainsKey(name)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     internal byte[] Policy(IEnumerable<string> inputs, IEnumerable<string> tools, string manifest, string executable)
