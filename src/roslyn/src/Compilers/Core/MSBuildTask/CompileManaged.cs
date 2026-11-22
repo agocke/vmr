@@ -18,12 +18,14 @@ namespace Microsoft.CodeAnalysis.BuildTasks;
 /// </summary>
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
 [MSBuildMultiThreadableTask]
-public sealed class CompileManaged : SandboxedToolTask
+public sealed class CompileManaged : ToolTask
 {
     public CompileManaged() : base(ErrorString.ResourceManager)
     {
     }
 
+    public ITaskItem[] DeclaredInputs { get; set; } = Array.Empty<ITaskItem>();
+    public ITaskItem[] DeclaredOutputs { get; set; } = Array.Empty<ITaskItem>();
     public ITaskItem[] DeclaredOutputTrees { get; set; } = Array.Empty<ITaskItem>();
     public string SandboxArguments { get; set; } = "";
     public ITaskItem[] ArgumentPaths { get; set; } = Array.Empty<ITaskItem>();
@@ -41,14 +43,9 @@ public sealed class CompileManaged : SandboxedToolTask
     public ITaskItem[] PathMappings { get; set; } = Array.Empty<ITaskItem>();
 
     protected override string ToolName => Path.GetFileName(DotNetHost);
-    protected override string GenerateFullPathToTool() => MapInputPath(DotNetHost);
+    protected override string GenerateFullPathToTool() => TaskEnvironment.GetInputPath(DotNetHost).Value;
     protected override Encoding StandardOutputEncoding => Encoding.UTF8;
     protected override Encoding StandardErrorEncoding => Encoding.UTF8;
-
-    protected override ITaskItem[] GetToolOutputs()
-        => DeclaredOutputTrees.Length == 1
-            ? DeclaredOutputs.Where(output => output.ItemSpec != DeclaredOutputTrees[0].GetMetadata("DyndepFile")).ToArray()
-            : base.GetToolOutputs();
 
     protected override bool ValidateParameters()
     {
@@ -91,7 +88,7 @@ public sealed class CompileManaged : SandboxedToolTask
             Log.LogErrorFromResources("CompileCsc.ExplicitToolInputs");
             return false;
         }
-        if ((UseSandbox || IsSandboxed) && (string.IsNullOrEmpty(SandboxArguments) || ArgumentPaths.Length == 0 ||
+        if (TaskEnvironment.IsSandboxed && (string.IsNullOrEmpty(SandboxArguments) || ArgumentPaths.Length == 0 ||
             ArgumentPaths.Any(item => item.GetMetadata("Role") is not ("Input" or "Output") ||
                 !SandboxArguments.Contains("\"" + item.GetMetadata("Token") + "\""))))
         {
@@ -108,7 +105,7 @@ public sealed class CompileManaged : SandboxedToolTask
         commandLine.AppendSwitch("exec");
         commandLine.AppendSwitch("--roll-forward");
         commandLine.AppendSwitch("Major");
-        commandLine.AppendFileNameIfNotNull(MapInputPath(CompilerAssembly));
+        commandLine.AppendFileNameIfNotNull(TaskEnvironment.GetInputPath(CompilerAssembly).Value);
         // This must be on the direct command line, not inside the temporary response file.
         commandLine.AppendSwitch("/noconfig");
         return commandLine.ToString();
@@ -119,9 +116,9 @@ public sealed class CompileManaged : SandboxedToolTask
         var commandLine = new CommandLineBuilder();
         commandLine.AppendSwitch("/deterministic+");
         var pathMap = string.Join(",", PathMappings.Select(root =>
-            Escape(MapDirectory(root.ItemSpec).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar) +
+            Escape(TaskEnvironment.GetExecutionDirectory(root.ItemSpec).Value.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar) +
             "=" + Escape(root.GetMetadata("MappedPath"))));
-        if (IsSandboxed && DeclaredOutputTrees.Length == 1)
+        if (TaskEnvironment.IsSandboxed && DeclaredOutputTrees.Length == 1)
         {
             // Archive mode retains logical generated-source paths; only physical archive writes move.
             pathMap += "," + string.Join(",", PathMappings.Select(root =>
@@ -130,15 +127,17 @@ public sealed class CompileManaged : SandboxedToolTask
         commandLine.AppendSwitchIfNotNull("/pathmap:", pathMap);
         if (DeclaredOutputTrees.Length == 1)
         {
-            commandLine.AppendSwitchIfNotNull("/generatedfilesarchive:", MapOutputPath(DeclaredOutputTrees[0].GetMetadata("ArchiveFile")));
+            commandLine.AppendSwitchIfNotNull("/generatedfilesarchive:", TaskEnvironment.GetOutputPath(DeclaredOutputTrees[0].GetMetadata("ArchiveFile")).Value);
         }
         var arguments = CompilerArguments;
-        if (IsSandboxed)
+        if (TaskEnvironment.IsSandboxed)
         {
             arguments = SandboxArguments;
             foreach (var item in ArgumentPaths)
             {
-                var path = item.GetMetadata("Role") == "Input" ? MapInputPath(item.ItemSpec) : MapOutputPath(item.ItemSpec);
+                var path = item.GetMetadata("Role") == "Input"
+                    ? TaskEnvironment.GetInputPath(item.ItemSpec).Value
+                    : TaskEnvironment.GetOutputPath(item.ItemSpec).Value;
                 var quoted = new CommandLineBuilder();
                 quoted.AppendFileNameIfNotNull(path);
                 arguments = arguments.Replace("\"" + item.GetMetadata("Token") + "\"", quoted.ToString());
@@ -152,7 +151,7 @@ public sealed class CompileManaged : SandboxedToolTask
     protected override ProcessStartInfo GetProcessStartInfo(string pathToTool, string commandLineCommands, string responseFileSwitch)
     {
         var info = base.GetProcessStartInfo(pathToTool, commandLineCommands, responseFileSwitch);
-        info.WorkingDirectory = MapDirectory(TaskEnvironment.ProjectDirectory.Value);
+        info.WorkingDirectory = TaskEnvironment.GetExecutionDirectory(TaskEnvironment.ProjectDirectory.Value).Value;
 #if NETFRAMEWORK
         var environment = info.EnvironmentVariables;
 #else
@@ -165,13 +164,6 @@ public sealed class CompileManaged : SandboxedToolTask
             if (value != null)
             {
                 environment[name] = value;
-            }
-        }
-        if (IsSandboxed)
-        {
-            foreach (var name in new[] { "TMPDIR", "TMP", "TEMP" })
-            {
-                environment[name] = SandboxTemporaryDirectory;
             }
         }
         return info;

@@ -198,7 +198,6 @@
     <WriteLinesToFile File="$(_LegacyCleanFile).hardened.props" Lines="not an MSBuild project" Overwrite="true" />
     <Exec Command="$(_App) restore &quot;$(_TestDirectory)HelloWorld.csproj&quot; $(_SdkArguments) -bl:&quot;$(_TestDirectory)restore-{}.binlog&quot;" />
     <Error Condition="!Exists('$(_TestDirectory)obj/project.assets.json') or !Exists('$(_TestDirectory)obj/frameworkpackinputs/HelloWorld.csproj.g.props') or !Exists('$(_TestDirectory)obj/nugetinputs/HelloWorld.csproj.g.props')" Text="SDK restore must produce assets and capture NuGet and framework-reference inputs using the app's targets." />
-    <CallTarget Targets="TestNuGetInputs" />
     <Exec Command="$(_App) build &quot;$(_TestDirectory)HelloWorld.csproj&quot; $(_SdkArguments) -p:MSBuildEmitActionGraph=&quot;$(_SdkGraph)&quot; -bl:&quot;$(_TestDirectory)sdk-build-{}.binlog&quot;" />
     <Error Condition="!Exists('$(_SdkGraph)') or !Exists('$(_SdkGraph).actions') or Exists('$(_TestDirectory)obj/Debug/net11.0/HelloWorld.dll') or Exists('$(_TestDirectory)bin/Debug/net11.0/HelloWorld.dll') or Exists('$(_TestDirectory)obj/Debug/net11.0/.NETCoreApp,Version=v11.0.AssemblyAttributes.cs')"
            Text="SDK Build must emit its graph without executing product actions." />
@@ -1340,17 +1339,6 @@
     </PropertyGroup>
     <Error Condition="'@(_ExplicitPackReference)' == '' or $(_ExplicitPackNames.Contains('Tool.dll'))"
            Text="Framework facts must contain only targeting-pack candidates, not project-declared file references." />
-    <WriteLinesToFile File="$(_ExplicitRoot)legacy.g.props" Lines="&lt;Project /&gt;" Overwrite="true" />
-    <Exec Command="$(_App) restore &quot;$(_ExplicitRoot)Parent/Parent.csproj&quot; $(_ExplicitArguments) -p:MSBuildRestoreGraphInputs=false -p:EnableFrameworkReferenceFetchManifest=true -p:FrameworkReferenceFetchManifestPath=&quot;$(_ExplicitRoot)legacy.g.props&quot; -p:ExplicitReference=Tool -bl:&quot;$(_ExplicitRoot)legacy-rejected.binlog&quot;"
-          IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" ConsoleToMSBuild="true">
-      <Output TaskParameter="ExitCode" PropertyName="_LegacyExplicitExit" />
-      <Output TaskParameter="ConsoleOutput" ItemName="_LegacyExplicitOutput" />
-    </Exec>
-    <PropertyGroup>
-      <_LegacyExplicitLog>@(_LegacyExplicitOutput)</_LegacyExplicitLog>
-    </PropertyGroup>
-    <Error Condition="'$(_LegacyExplicitExit)' == '0' or !$(_LegacyExplicitLog.Contains('NETSDK1247')) or Exists('$(_ExplicitRoot)legacy.g.props')"
-           Text="Legacy manifest-only Restore must still reject named references and invalidate stale snapshots." />
     <ItemGroup>
       <_RejectedExplicitReference Include="name" Reference="Tool" />
       <_RejectedExplicitReference Include="missing" Reference="missing/Tool.dll" />
@@ -1392,7 +1380,6 @@
       <_SatelliteHostOS Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx</_SatelliteHostOS>
       <_SatelliteHostOS Condition="$([MSBuild]::IsOSPlatform('FreeBSD'))">freebsd</_SatelliteHostOS>
       <_SatelliteArguments>-p:CSharpCoreTargetsPath=&quot;$(_AppDirectory)/toolset/Roslyn/Microsoft.CSharp.Core.targets&quot; -p:MSBuildGraphRepositoryRoot=&quot;$(_SatelliteRoot)&quot; -p:MSBuildGraphHostOS=$(_SatelliteHostOS)</_SatelliteArguments>
-      <_SatelliteArguments Condition="'$(GenBuildTestSandboxedSatellites)' == 'true'">$(_SatelliteArguments) -p:MSBuildSandboxToolTasks=true</_SatelliteArguments>
     </PropertyGroup>
     <ItemGroup>
       <_SatelliteDirectory Include="$(_SatelliteRoot)action/;$(_SatelliteRoot)ordinary/" />
@@ -1943,64 +1930,6 @@
            Text="Independent execution must use the package replacement or the retained framework according to SDK policy." />
     <Error Condition="!Exists('$(_ArbitrationRoot)12.0.0/app/bin/Debug/net11.0/System.Collections.Immutable.dll') or Exists('$(_ArbitrationRoot)10.0.0/app/bin/Debug/net11.0/System.Collections.Immutable.dll')"
            Text="Runtime publication must agree with package/framework conflict policy." />
-  </Target>
-  <Target Name="TestNuGetInputs">
-    <PropertyGroup>
-      <_NuGetInputsRoot>$([MSBuild]::NormalizeDirectory('$(_TestDirectory)', 'nuget-inputs'))</_NuGetInputsRoot>
-      <_NuGetManifest>$(_NuGetInputsRoot)obj/nugetinputs/HelloWorld.csproj.g.props</_NuGetManifest>
-      <_NuGetFactsOutput>$(_NuGetInputsRoot)version.txt</_NuGetFactsOutput>
-    </PropertyGroup>
-    <MakeDir Directories="$(_NuGetInputsRoot)" />
-    <Copy SourceFiles="$(MSBuildThisFileDirectory)HelloWorld.csproj;$(MSBuildThisFileDirectory)HelloWorld.cs;$(MSBuildThisFileDirectory)NuGetInputs.proj"
-          DestinationFolder="$(_NuGetInputsRoot)" />
-    <Exec Command="$(_App) restore &quot;$(_NuGetInputsRoot)HelloWorld.csproj&quot; $(_SdkArguments) -p:MSBuildRestoreGraphInputs=false -bl:&quot;$(_NuGetInputsRoot)ordinary-restore.binlog&quot;" />
-    <Error Condition="!Exists('$(_NuGetInputsRoot)obj/project.assets.json') or Exists('$(_NuGetManifest)')"
-           Text="Ordinary Restore without graph-input preparation must not create a NuGet fact manifest." />
-    <Exec Command="$(_App) restore &quot;$(_NuGetInputsRoot)HelloWorld.csproj&quot; $(_SdkArguments) -p:MSBuildRestoreGraphInputs=false -t:_CaptureNuGetInputs -bl:&quot;$(_NuGetInputsRoot)capture.binlog&quot;" />
-    <Error Condition="!Exists('$(_NuGetManifest)') or Exists('$(_NuGetInputsRoot)bin')"
-           Text="Explicit ordinary preparation must capture NuGet facts without compiling the project." />
-    <Delete Files="$(_NuGetInputsRoot)obj/project.assets.json" />
-    <Exec Command="$(_App) build &quot;$(_NuGetInputsRoot)NuGetInputs.proj&quot; -p:NuGetInputsPath=&quot;$(_NuGetManifest)&quot; -p:NuGetFactsOutput=&quot;$(_NuGetFactsOutput)&quot; -p:MSBuildEmitActionGraph=&quot;$(_NuGetInputsRoot)facts.ninja&quot; -bl:&quot;$(_NuGetInputsRoot)facts.binlog&quot;" />
-    <Error Condition="Exists('$(_NuGetFactsOutput)')"
-           Text="Using imported NuGet facts during construction must not execute the file action." />
-    <Exec WorkingDirectory="$(_NuGetInputsRoot)" Command="ninja -f facts.ninja" />
-    <ReadLinesFromFile File="$(_NuGetFactsOutput)">
-      <Output TaskParameter="Lines" PropertyName="_NuGetAssetsVersion" />
-    </ReadLinesFromFile>
-    <Error Condition="'$(_NuGetAssetsVersion)' != '4'"
-           Text="An independent action must receive the numeric value from prepared NuGet facts without reopening JSON." />
-    <PropertyGroup>
-      <_NuGetAssetManifest>$(_NuGetInputsRoot)asset-inputs.props</_NuGetAssetManifest>
-      <_NuGetAssetOutput>$(_NuGetInputsRoot)assets.txt</_NuGetAssetOutput>
-      <_NuGetAssetArguments>-p:NuGetInputsPath=&quot;$(_NuGetAssetManifest)&quot; -p:NuGetFactsOutput=&quot;$(_NuGetAssetOutput)&quot; -p:TestNuGetAssetViews=true</_NuGetAssetArguments>
-    </PropertyGroup>
-    <Copy SourceFiles="$(MSBuildThisFileDirectory)NuGetAssets.json" DestinationFolder="$(_NuGetInputsRoot)" />
-    <Exec Command="$(_App) restore &quot;$(_NuGetInputsRoot)HelloWorld.csproj&quot; $(_SdkArguments) -p:MSBuildRestoreGraphInputs=false -t:_CaptureNuGetInputs -p:ProjectAssetsFile=&quot;$(_NuGetInputsRoot)NuGetAssets.json&quot; -p:NuGetInputsPath=&quot;$(_NuGetAssetManifest)&quot; -bl:&quot;$(_NuGetInputsRoot)asset-capture.binlog&quot;" />
-    <Delete Files="$(_NuGetInputsRoot)NuGetAssets.json;$(_NuGetInputsRoot)obj/project.assets.json" />
-    <Exec Command="$(_App) build &quot;$(_NuGetInputsRoot)NuGetInputs.proj&quot; $(_NuGetAssetArguments) -p:MSBuildEmitActionGraph=&quot;$(_NuGetInputsRoot)assets.ninja&quot; -bl:&quot;$(_NuGetInputsRoot)asset-views.binlog&quot;" />
-    <Error Condition="Exists('$(_NuGetAssetOutput)') or Exists('$(_NuGetInputsRoot)bin') or
-                      Exists('$(_NuGetInputsRoot)NuGetAssets.json') or Exists('$(_NuGetInputsRoot)obj/project.assets.json')"
-           Text="Pure asset views must construct without assets JSON, file publication or prebuilt project outputs." />
-    <Exec WorkingDirectory="$(_NuGetInputsRoot)" Command="ninja -f assets.ninja" />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/MSBuild.dll&quot; &quot;$(_NuGetInputsRoot)NuGetInputs.proj&quot; $(_NuGetAssetArguments) -t:Build -p:NuGetFactsOutput=&quot;$(_NuGetInputsRoot)ordinary-assets.txt&quot; -bl:&quot;$(_NuGetInputsRoot)ordinary-asset-views.binlog&quot;" />
-    <Error Condition="$([System.IO.File]::ReadAllText('$(_NuGetAssetOutput)')) != $([System.IO.File]::ReadAllText('$(_NuGetInputsRoot)ordinary-assets.txt'))"
-           Text="Ordinary and independently executed consumers must receive identical asset views." />
-    <ReadLinesFromFile File="$(_NuGetAssetOutput)">
-      <Output TaskParameter="Lines" ItemName="_NuGetAssetLines" />
-    </ReadLinesFromFile>
-    <Error Condition="!@(_NuGetAssetLines->AnyHaveMetadataValue('Identity', 'compile|Library/1.0.0|bin/placeholder/Renamed.Library.dll|')) or
-                     !@(_NuGetAssetLines->AnyHaveMetadataValue('Identity', 'compile|Package/1.2.3|ref/net11.0/Package.dll|custom'))"
-           Text="Asset views must retain future project paths, package aliases and compile/runtime separation." />
-    <Exec Command="$(_App) build &quot;$(_NuGetInputsRoot)NuGetInputs.proj&quot; $(_NuGetAssetArguments) -p:NuGetAssetsTarget=missing -p:MSBuildEmitActionGraph=&quot;$(_NuGetInputsRoot)missing-target.ninja&quot; -bl:&quot;$(_NuGetInputsRoot)missing-target.binlog&quot;" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
-      <Output TaskParameter="ExitCode" PropertyName="_NuGetMissingTargetExitCode" />
-    </Exec>
-    <Exec Command="$(_App) build &quot;$(_NuGetInputsRoot)NuGetInputs.proj&quot; $(_NuGetAssetArguments) -p:_NuGetInputsFormatVersion=2 -p:MSBuildEmitActionGraph=&quot;$(_NuGetInputsRoot)invalid-format.ninja&quot; -bl:&quot;$(_NuGetInputsRoot)invalid-format.binlog&quot;" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
-      <Output TaskParameter="ExitCode" PropertyName="_NuGetInvalidFormatExitCode" />
-    </Exec>
-    <Error Condition="'$(_NuGetMissingTargetExitCode)' == '0' or '$(_NuGetInvalidFormatExitCode)' == '0' or
-                     Exists('$(_NuGetInputsRoot)missing-target.ninja') or Exists('$(_NuGetInputsRoot)missing-target.ninja.actions') or
-                     Exists('$(_NuGetInputsRoot)invalid-format.ninja') or Exists('$(_NuGetInputsRoot)invalid-format.ninja.actions')"
-           Text="Missing targets and unsupported fact formats must fail without partial graph publication." />
   </Target>
   <Target Name="TestCompilerPackageDependencies">
     <PropertyGroup>
@@ -3733,7 +3662,7 @@
       <Output TaskParameter="Items" ItemName="_SandboxedBaselineHash" />
     </GetFileHash>
     <Exec WorkingDirectory="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)" Command="ninja -f obj/genbuild/build.ninja -t clean" />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)%(_SandboxedCompiler.Identity)&quot; -p:TestCase=%(_SandboxedCompiler.Case) -p:MSBuildSandboxToolTasks=true" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)%(_SandboxedCompiler.Identity)&quot; -p:TestCase=%(_SandboxedCompiler.Case)" />
     <Error Condition="Exists('$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.dll')"
            Text="Staged compiler graph construction must not produce an assembly." />
     <Exec WorkingDirectory="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)" Command="ninja -f obj/genbuild/build.ninja -j4" />
@@ -3751,7 +3680,7 @@
     </Exec>
     <Error Condition="!@(_SandboxedNoWork->AnyHaveMetadataValue('Identity', 'ninja: no work to do.'))"
            Text="Unchanged staged compiler actions must have no Ninja work." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/short/project/Csc.proj&quot; -p:TestCase=compiler-error -p:MSBuildSandboxToolTasks=true" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/short/project/Csc.proj&quot; -p:TestCase=compiler-error" />
     <Exec WorkingDirectory="$(_TestDirectory)csc/short/project" Command="ninja -f obj/genbuild/build.ninja"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_SandboxedFailureExitCode" />
@@ -5006,7 +4935,6 @@
       <_GeneratedHostOS Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx</_GeneratedHostOS>
       <_GeneratedHostOS Condition="$([MSBuild]::IsOSPlatform('FreeBSD'))">freebsd</_GeneratedHostOS>
       <_GeneratedArguments>-p:CSharpCoreTargetsPath=&quot;$(_AppDirectory)/toolset/Roslyn/Microsoft.CSharp.Core.targets&quot; -p:MSBuildGraphRepositoryRoot=&quot;$(_GeneratedRoot)&quot; -p:MSBuildGraphHostOS=$(_GeneratedHostOS)</_GeneratedArguments>
-      <_GeneratedArguments Condition="'$(GenBuildTestSandboxedCompilerGeneratedFiles)' == 'true'">$(_GeneratedArguments) -p:MSBuildSandboxToolTasks=true</_GeneratedArguments>
     </PropertyGroup>
     <ItemGroup>
       <_GeneratedDirectory Include="$(_GeneratedAction);$(_GeneratedRoot)ordinary/" />

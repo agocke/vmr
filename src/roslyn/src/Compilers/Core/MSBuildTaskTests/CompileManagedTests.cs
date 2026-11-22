@@ -49,19 +49,9 @@ namespace Microsoft.CodeAnalysis.BuildTasks.UnitTests
             };
             Assert.True(compiler.Execute(), ((MockEngine)compiler.BuildEngine).Log);
             var original = visualBasic ? ((FormatVbc)compiler).CompilerArguments : ((FormatCsc)compiler).CompilerArguments;
-            if (compiler is FormatVbc vbc)
-            {
-                vbc.UseSandbox = true;
-            }
-            else
-            {
-                ((FormatCsc)compiler).UseSandbox = true;
-            }
-            Assert.True(compiler.Execute(), ((MockEngine)compiler.BuildEngine).Log);
             var template = visualBasic ? ((FormatVbc)compiler).SandboxArguments : ((FormatCsc)compiler).SandboxArguments;
             var paths = visualBasic ? ((FormatVbc)compiler).ArgumentPaths : ((FormatCsc)compiler).ArgumentPaths;
             var inputs = visualBasic ? ((FormatVbc)compiler).CompilerInputs : ((FormatCsc)compiler).CompilerInputs;
-            Assert.Equal(original, visualBasic ? ((FormatVbc)compiler).CompilerArguments : ((FormatCsc)compiler).CompilerArguments);
             Assert.Contains(source, template);
             Assert.Contains("Stable.Resource", template);
             Assert.Contains(paths, item => item.ItemSpec == source && item.GetMetadata("Role") == "Input");
@@ -77,14 +67,6 @@ namespace Microsoft.CodeAnalysis.BuildTasks.UnitTests
             }
             Assert.Equal(configs, compiler.AnalyzerConfigFiles.Select(item => item.ItemSpec));
             Assert.Equal(source, compiler.Sources[0].ItemSpec);
-            if (compiler is FormatVbc sandboxedVbc)
-            {
-                sandboxedVbc.UseSandbox = false;
-            }
-            else
-            {
-                ((FormatCsc)compiler).UseSandbox = false;
-            }
             Assert.True(compiler.Execute(), ((MockEngine)compiler.BuildEngine).Log);
             Assert.Equal(original, visualBasic ? ((FormatVbc)compiler).CompilerArguments : ((FormatCsc)compiler).CompilerArguments);
             Assert.Equal(template, visualBasic ? ((FormatVbc)compiler).SandboxArguments : ((FormatCsc)compiler).SandboxArguments);
@@ -101,8 +83,8 @@ namespace Microsoft.CodeAnalysis.BuildTasks.UnitTests
         {
             var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
             ManagedCompiler compiler = visualBasic
-                ? new FormatVbc { NoStandardLib = true, NoVBRuntimeReference = true, DeterministicSourcePaths = true, UseSandbox = true }
-                : new FormatCsc { NoStandardLib = true, DeterministicSourcePaths = true, UseSandbox = true };
+                ? new FormatVbc { NoStandardLib = true, NoVBRuntimeReference = true, DeterministicSourcePaths = true }
+                : new FormatCsc { NoStandardLib = true, DeterministicSourcePaths = true };
             compiler.BuildEngine = new MockEngine();
             compiler.TaskEnvironment = TaskEnvironment.CreateWithProjectDirectoryAndEnvironment(directory);
             compiler.NoConfig = true;
@@ -123,23 +105,6 @@ namespace Microsoft.CodeAnalysis.BuildTasks.UnitTests
                 Assert.Contains(csc.CompilerOutputs, item => item.ItemSpec == tree.GetMetadata("DyndepFile"));
             }
             Assert.False(Directory.Exists(directory));
-        }
-
-        [Fact]
-        public void GeneratedTreeDyndepRemainsDeclaredButIsFinalizedByHost()
-        {
-            var tree = new TaskItem("generated");
-            tree.SetMetadata("ArchiveFile", "generated.tree.zip");
-            tree.SetMetadata("DyndepFile", "generated.tree.dd");
-            var task = new CompileManaged
-            {
-                DeclaredOutputTrees = new[] { tree },
-                DeclaredOutputs = new[] { new TaskItem("app.dll"), new TaskItem("generated.tree.zip"), new TaskItem("generated.tree.dd") },
-            };
-            var method = typeof(CompileManaged).GetMethod("GetToolOutputs", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var outputs = (ITaskItem[])method.Invoke(task, null)!;
-            Assert.Equal(new[] { "app.dll", "generated.tree.zip" }, outputs.Select(item => item.ItemSpec));
-            Assert.Contains(task.DeclaredOutputs, item => item.ItemSpec == "generated.tree.dd");
         }
 
         [Theory]

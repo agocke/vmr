@@ -80,9 +80,7 @@ internal static class Program
 
             compilers++;
             JsonElement parameters = invocation.GetProperty("parameters");
-            if (!parameters.TryGetProperty("UseSandbox", out JsonElement enabled) ||
-                !string.Equals(enabled.GetProperty("scalar").GetString(), "true", StringComparison.OrdinalIgnoreCase) ||
-                !parameters.TryGetProperty("ArgumentPaths", out JsonElement paths) ||
+            if (!parameters.TryGetProperty("ArgumentPaths", out JsonElement paths) ||
                 paths.GetProperty("items").GetArrayLength() == 0 ||
                 !parameters.TryGetProperty("SandboxArguments", out JsonElement arguments) ||
                 !arguments.GetProperty("scalar").GetString().Contains("/__MSBuildSandbox Path/operand ", StringComparison.Ordinal))

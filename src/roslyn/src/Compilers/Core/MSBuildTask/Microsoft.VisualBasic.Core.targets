@@ -150,7 +150,6 @@
       <Output TaskParameter="CommandLineArgs" ItemName="VbcCommandLineArgs" />
     </Vbc>
     <FormatVbc Condition="'$(MSBuildHardenedGraph)' == 'true' and '%(_CoreCompileResourceInputs.WithCulture)' != 'true'"
-         UseSandbox="$(MSBuildSandboxToolTasks)"
          DeclaredInputs="" DeclaredOutputs=""
          CompilerToolExe="$(VbcToolExe)"
          CompilerToolPath="$(VbcToolPath)"
@@ -256,7 +255,6 @@
     </ResolveCompilerDependencies>
 
     <CompileManaged Condition="'$(MSBuildHardenedGraph)' == 'true'"
-                    UseSandbox="$(MSBuildSandboxToolTasks)"
                     SandboxArguments="$(_HardenedVbcSandboxArguments)"
                     ArgumentPaths="@(_HardenedVbcArgumentPath)"
                     DotNetHost="$(DOTNET_HOST_PATH)"

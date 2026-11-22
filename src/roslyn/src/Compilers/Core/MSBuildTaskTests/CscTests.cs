@@ -88,27 +88,6 @@ namespace Microsoft.CodeAnalysis.BuildTasks.UnitTests
             Assert.DoesNotContain("/win32manifest:", task.CompilerArguments);
         }
 
-        [Fact]
-        public void CompilerToolManifestEscapesProjectSyntax()
-        {
-            using var root = new TempRoot();
-            var directory = root.CreateDirectory();
-            var input = Path.Combine(directory.Path, "a & b;$(literal).dll");
-            var manifest = Path.Combine(directory.Path, "inputs.props");
-            var task = new WriteCscInputs
-            {
-                BuildEngine = new MockEngine(),
-                Inputs = new[] { new TaskItem(input.Replace("$", "%24").Replace(";", "%3B")) },
-                OutputFile = manifest,
-            };
-
-            Assert.True(task.Execute());
-            var document = XDocument.Load(manifest);
-            using var projects = new Microsoft.Build.Evaluation.ProjectCollection();
-            var project = new Microsoft.Build.Evaluation.Project(document.CreateReader(), null, null, projects);
-            Assert.Equal(input, Assert.Single(project.GetItems("_CscPreparedToolInput")).EvaluatedInclude);
-        }
-
         [Theory]
         [InlineData("portable", false, false, true)]
         [InlineData("PORTABLE", false, false, true)]

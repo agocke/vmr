@@ -262,10 +262,8 @@ public sealed class TaskHost_Tests(ITestOutputHelper output)
         Directory.GetDirectories(directory, "msbuild-stage-*").ShouldBeEmpty();
     }
 
-    [LinuxOnlyTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ToolTasksUseHostStagingWithoutNesting(bool useSandbox)
+    [LinuxOnlyFact]
+    public void ToolTasksUseHostStaging()
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
         string directory = env.CreateFolder().Path;
@@ -276,7 +274,6 @@ public sealed class TaskHost_Tests(ITestOutputHelper output)
         {
             ["Script"] = script,
             ["Destination"] = destination,
-            ["UseSandbox"] = useSandbox,
             ["DeclaredInputs"] = new[] { "/bin/sh", script },
             ["DeclaredOutputs"] = new[] { destination },
         }, new() { ["TMPDIR"] = directory });
@@ -463,7 +460,6 @@ public sealed class TaskHost_Tests(ITestOutputHelper output)
                 new { itemSpec = "one%3B;$(literal)\\value", metadata = new { Tag = "tag%25;value" } },
                 "two",
             },
-            ["Forbidden"] = "",
             ["DeclaredInputs"] = Array.Empty<string>(),
             ["DeclaredOutputs"] = new[] { "bound.json" },
             ["RequiredItems"] = Array.Empty<string>(),
@@ -619,7 +615,6 @@ public sealed class TaskHost_Tests(ITestOutputHelper output)
     [InlineData("HostService")]
     [InlineData("Declarations")]
     [InlineData("InPlace")]
-    [InlineData("Unset")]
     [InlineData("EmptyUnsupportedArray")]
     [InlineData("NullMetadata")]
     [InlineData("MissingInput")]
@@ -657,9 +652,6 @@ public sealed class TaskHost_Tests(ITestOutputHelper output)
                 env.CreateFile(Path.Combine(directory, "input.txt"), "original");
                 parameters["DeclaredInputs"] = new[] { "input.txt" };
                 parameters["DeclaredOutputs"] = new[] { "input.txt" };
-                break;
-            case "Unset":
-                parameters["Forbidden"] = "value";
                 break;
             case "EmptyUnsupportedArray":
                 parameters["Unsupported"] = Array.Empty<string>();
@@ -808,7 +800,6 @@ public enum ProbeMode
 }
 
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
-[MSBuildDeclaredIORequiresUnset(nameof(Forbidden))]
 public sealed class ManifestProbeTask : Utilities.Task, IMultiThreadableTask
 {
     private readonly string? _constructorTemporaryDirectory = Environment.GetEnvironmentVariable("TMPDIR");
@@ -848,8 +839,6 @@ public sealed class ManifestProbeTask : Utilities.Task, IMultiThreadableTask
     public ITaskItem OptionalItem { get; set; } = new Utilities.TaskItem("constructor-item");
 
     public DateTimeOffset[] Unsupported { get; set; } = [];
-
-    public string Forbidden { get; set; } = string.Empty;
 
     public bool Fail { get; set; }
 
@@ -929,8 +918,11 @@ public sealed class UnmigratedTask : Utilities.Task
 }
 
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
-public sealed class HostedToolProbe : Utilities.SandboxedToolTask
+public sealed class HostedToolProbe : Utilities.ToolTask
 {
+    public ITaskItem[] DeclaredInputs { get; set; } = [];
+    public ITaskItem[] DeclaredOutputs { get; set; } = [];
+
     [Required]
     public string Script { get; set; } = string.Empty;
 
@@ -938,7 +930,7 @@ public sealed class HostedToolProbe : Utilities.SandboxedToolTask
     public string Destination { get; set; } = string.Empty;
 
     protected override string ToolName => "sh";
-    protected override string GenerateFullPathToTool() => MapInputPath("/bin/sh");
+    protected override string GenerateFullPathToTool() => TaskEnvironment.GetInputPath("/bin/sh").Value;
     protected override System.Text.Encoding ResponseFileEncoding => new System.Text.UTF8Encoding(false);
     protected override string GenerateResponseFileCommands() => "literal response contents\n";
     protected override string GetResponseFileSwitch(string responseFilePath) => "\"" + responseFilePath + "\"";
@@ -946,8 +938,8 @@ public sealed class HostedToolProbe : Utilities.SandboxedToolTask
     protected override string GenerateCommandLineCommands()
     {
         Utilities.CommandLineBuilder command = new();
-        command.AppendFileNameIfNotNull(MapInputPath(Script));
-        command.AppendFileNameIfNotNull(MapOutputPath(Destination));
+        command.AppendFileNameIfNotNull(TaskEnvironment.GetInputPath(Script).Value);
+        command.AppendFileNameIfNotNull(TaskEnvironment.GetOutputPath(Destination).Value);
         return command.ToString();
     }
 }

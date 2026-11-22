@@ -116,13 +116,7 @@ namespace Microsoft.Build.Shared
             Assembly = assemblyLoadInfo;
 
             HasSTAThreadAttribute = CheckForHardcodedSTARequirement();
-            ReadMSBuildDeclaredIOAttributes(
-                out bool hasMSBuildDeclaredIOTaskAttribute,
-                out bool hasValidMSBuildDeclaredIOAttributes,
-                out IReadOnlyList<string> declaredIORequiredUnsetParameters);
-            HasMSBuildDeclaredIOTaskAttribute = hasMSBuildDeclaredIOTaskAttribute;
-            HasValidMSBuildDeclaredIOAttributes = hasValidMSBuildDeclaredIOAttributes;
-            DeclaredIORequiredUnsetParameters = declaredIORequiredUnsetParameters;
+            HasMSBuildDeclaredIOTaskAttribute = ReadMSBuildDeclaredIOTaskAttribute();
             LoadedAssemblyName = loadedAssembly.GetName();
             LoadedViaMetadataLoadContext = loadedViaMetadataLoadContext;
             Architecture = architecture;
@@ -404,16 +398,6 @@ namespace Microsoft.Build.Shared
         internal bool HasMSBuildDeclaredIOTaskAttribute { get; }
 
         /// <summary>
-        /// Gets whether every recognized declared-I/O annotation has the expected shape.
-        /// </summary>
-        internal bool HasValidMSBuildDeclaredIOAttributes { get; }
-
-        /// <summary>
-        /// Gets task parameters that must be unset for the declared-I/O contract to apply.
-        /// </summary>
-        internal IReadOnlyList<string> DeclaredIORequiredUnsetParameters { get; }
-
-        /// <summary>
         /// Determines if the task has a hardcoded requirement for STA thread usage.
         /// </summary>
         private bool CheckForHardcodedSTARequirement()
@@ -554,17 +538,9 @@ namespace Microsoft.Build.Shared
 
         #endregion
 
-        private void ReadMSBuildDeclaredIOAttributes(
-            out bool hasTaskAttribute,
-            out bool hasValidAttributes,
-            out IReadOnlyList<string> requiredUnsetParameters)
+        private bool ReadMSBuildDeclaredIOTaskAttribute()
         {
             const string taskAttributeFullName = "Microsoft.Build.Framework.MSBuildDeclaredIOTaskAttribute";
-            const string requiresUnsetAttributeFullName = "Microsoft.Build.Framework.MSBuildDeclaredIORequiresUnsetAttribute";
-
-            hasTaskAttribute = false;
-            hasValidAttributes = true;
-            List<string>? unsetParameters = null;
 
             foreach (CustomAttributeData attribute in CustomAttributeData.GetCustomAttributes(Type))
             {
@@ -580,42 +556,11 @@ namespace Microsoft.Build.Shared
 
                 if (attributeTypeName == taskAttributeFullName)
                 {
-                    hasTaskAttribute = true;
-                    continue;
-                }
-
-                if (attributeTypeName == requiresUnsetAttributeFullName)
-                {
-                    if (!TryReadDeclaredIOParameterName(
-                            attribute,
-                            out string? unsetParameter))
-                    {
-                        hasValidAttributes = false;
-                        continue;
-                    }
-
-                    unsetParameters ??= [];
-                    unsetParameters.Add(unsetParameter);
+                    return true;
                 }
             }
 
-            requiredUnsetParameters = unsetParameters ?? [];
-        }
-
-        private static bool TryReadDeclaredIOParameterName(
-            CustomAttributeData attribute,
-            [NotNullWhen(true)] out string? parameterName)
-        {
-            parameterName = null;
-            if (attribute.ConstructorArguments.Count != 1 ||
-                attribute.ConstructorArguments[0].Value is not string candidate ||
-                string.IsNullOrEmpty(candidate))
-            {
-                return false;
-            }
-
-            parameterName = candidate;
-            return true;
+            return false;
         }
     }
 }

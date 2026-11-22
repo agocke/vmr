@@ -61,7 +61,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)ValidateBootstrap.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Vbc.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)WriteAnalyzerConfig.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)WriteCscInputs.cs" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)ErrorString.resx" GenerateSource="true" />
     <Content Include="$(MSBuildThisFileDirectory)Microsoft.*.targets">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

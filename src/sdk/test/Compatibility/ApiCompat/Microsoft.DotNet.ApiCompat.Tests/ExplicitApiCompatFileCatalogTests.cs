@@ -181,52 +181,6 @@ public sealed class ExplicitApiCompatFileCatalogTests
         CollectionAssert.AreEqual(originalRight, right);
     }
 
-    [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public void Prepare_DefaultSuppressionSnapshot_ContainsOnlyVersionAndRawOptionalFile(bool present)
-    {
-        string suppression = FullPath("config/default$@();'%.xml");
-        string output = FullPath("snapshot/inputs.props");
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(suppression)!);
-            File.WriteAllText(FullPath("config/Unrelated.dll"), "not an assembly");
-            if (present)
-            {
-                File.WriteAllText(suppression, "<Suppressions />");
-            }
-            PrepareApiCompatInputs task = new()
-            {
-                TaskEnvironment = TaskEnvironment.CreateWithProjectDirectoryAndEnvironment(_root),
-                DefaultSuppressionFile = Path.GetRelativePath(_root, suppression),
-                OutputFile = output
-            };
-
-            Assert.IsTrue(task.Execute());
-
-            XElement project = XElement.Load(output);
-            Assert.AreEqual("Project", project.Name.LocalName);
-            XElement properties = project.Elements().Single();
-            Assert.AreEqual("PropertyGroup", properties.Name.LocalName);
-            CollectionAssert.AreEqual(new[] { "_ApiCompatInputsVersion", "_ApiCompatPreparedDefaultSuppressionFile" },
-                properties.Elements().Select(element => element.Name.LocalName).ToArray());
-            Assert.AreEqual("2", properties.Element("_ApiCompatInputsVersion")!.Value);
-            string expected = present
-                ? FullPath("config/default%24%40%28%29%3B%27%25.xml")
-                : "";
-            Assert.AreEqual(expected, properties.Element("_ApiCompatPreparedDefaultSuppressionFile")!.Value);
-            Assert.IsFalse(File.ReadAllBytes(output).Take(3).SequenceEqual(new byte[] { 0xEF, 0xBB, 0xBF }));
-        }
-        finally
-        {
-            if (Directory.Exists(_root))
-            {
-                Directory.Delete(_root, recursive: true);
-            }
-        }
-    }
-
     private FormatApiCompatInputs CreateFormatter() => new()
     {
         TaskEnvironment = TaskEnvironment.CreateWithProjectDirectoryAndEnvironment(_root),

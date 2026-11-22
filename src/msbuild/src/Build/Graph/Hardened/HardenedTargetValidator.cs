@@ -913,11 +913,6 @@ internal sealed class HardenedTargetValidator
             zeroIO = _declaredIOFootprints.Count > footprintCount &&
                 _declaredIOFootprints[footprintCount] is { InputPaths.Count: 0, OutputPaths.Count: 0 };
         }
-        else if (zeroIO && classification == HardenedTaskClassification.DeclaredIO)
-        {
-            declaredIOState = ValueState.Combine(declaredIOState,
-                ValidateRequiredUnsetParameters(task, taskDescriptor.RequiredUnsetParameters));
-        }
 
         taskControlState = ValueState.Combine(taskControlState, declaredIOState);
         bool isConstructionMSBuild = isMSBuild &&
@@ -1852,7 +1847,7 @@ internal sealed class HardenedTargetValidator
         ProjectTaskInstance task,
         HardenedTaskDescriptor descriptor)
     {
-        ValueState state = ValidateRequiredUnsetParameters(task, descriptor.RequiredUnsetParameters);
+        ValueState state = ValueState.Static;
         List<string> inputPaths = [];
         foreach (string inputParameter in descriptor.InputPathParameters)
         {
@@ -1894,67 +1889,6 @@ internal sealed class HardenedTargetValidator
         {
             _declaredIOFootprints.Add(
                 new HardenedDeclaredIOFootprint(task.Name, inputPaths, outputPaths));
-        }
-
-        return state;
-    }
-
-    private ValueState ValidateRequiredUnsetParameters(
-        ProjectTaskInstance task,
-        IReadOnlyList<string> requiredUnsetParameters)
-    {
-        ValueState state = ValueState.Static;
-        foreach (string parameterName in requiredUnsetParameters)
-        {
-            if (!TryGetTaskParameter(
-                    task,
-                    parameterName,
-                    out string expression,
-                    out ElementLocation location) ||
-                string.IsNullOrEmpty(expression))
-            {
-                continue;
-            }
-
-            ExpressionValidationResult result = ValidateExpression(
-                task,
-                expression,
-                location,
-                $"parameter '{parameterName}' of Declared-IO task '{task.Name}'",
-                requireStatic: true,
-                isCondition: false,
-                metadataBatchingValidated: true,
-                includeItemMetadata: false);
-            state = ValueState.Combine(state, result.State);
-            if (!result.State.IsStatic)
-            {
-                continue;
-            }
-
-            if (!TryExpandConcreteExpression(
-                    task,
-                    expression,
-                    location,
-                    $"parameter '{parameterName}' of Declared-IO task '{task.Name}'",
-                    reportUnmodeled: true,
-                    out string expanded))
-            {
-                state = ValueState.Blocked(
-                    new ValueOrigin(
-                        $"parameter '{parameterName}' of Declared-IO task '{task.Name}' could not be resolved"));
-                continue;
-            }
-
-            if (expanded.Length != 0)
-            {
-                ReportUnsupported(
-                    location,
-                    $"a value for parameter '{parameterName}'",
-                    $"Declared-IO task '{task.Name}', which requires that parameter to be unset");
-                state = ValueState.Blocked(
-                    new ValueOrigin(
-                        $"parameter '{parameterName}' invalidates the declared-I/O contract of task '{task.Name}'"));
-            }
         }
 
         return state;

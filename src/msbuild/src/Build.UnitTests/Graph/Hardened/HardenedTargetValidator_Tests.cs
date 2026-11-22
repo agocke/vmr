@@ -26,7 +26,6 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
     private static readonly HardenedTaskDescriptor s_writeCodeFragmentDescriptor =
         new(
             HardenedTaskClassification.DeclaredIO,
-            requiredUnsetParameters: ["OutputDirectory"],
             inputPathParameters: ["DeclaredInputs"],
             outputPathParameters: ["DeclaredOutputs"]);
 
@@ -1099,39 +1098,6 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             .ShouldHaveSingleItem()
             .OutputPaths.ShouldBe(
                 [FileUtilities.NormalizePath(projectFolder.Path, "obj/generated/AssemblyInfo.cs")]);
-    }
-
-    [Fact]
-    public void RejectsWriteCodeFragmentOutputDirectory()
-    {
-        using TestEnvironment environment = TestEnvironment.Create(_output);
-        ProjectInstance project = CreateProjectInstance(
-            environment,
-            """
-            <Project>
-              <ItemGroup>
-                <AssemblyAttribute Include="System.Reflection.AssemblyVersionAttribute" />
-              </ItemGroup>
-              <Target Name="Build">
-                <WriteCodeFragment AssemblyAttributes="@(AssemblyAttribute)"
-                                   OutputDirectory="obj/generated"
-                                   OutputFile="AssemblyInfo.cs"
-                                   DeclaredInputs=""
-                                   DeclaredOutputs="obj/generated/AssemblyInfo.cs" />
-              </Target>
-            </Project>
-            """);
-        HardenedTargetValidator validator = new(
-            new Dictionary<string, HardenedTaskDescriptor>
-            {
-                ["WriteCodeFragment"] = s_writeCodeFragmentDescriptor,
-            });
-
-        IReadOnlyList<InvalidProjectFileException> diagnostics = validator.Validate(project, "Build");
-
-        diagnostics.Count.ShouldBe(1);
-        diagnostics[0].ErrorCode.ShouldBe("MSB4286");
-        diagnostics[0].Message.ShouldContain("OutputDirectory");
     }
 
     [Fact]

@@ -14,7 +14,6 @@ namespace Microsoft.Build.Framework;
 /// <remarks>
 /// Each invocation governed by this contract must explicitly supply both parameters. Their expressions
 /// must be statically enumerable during graph construction. Explicit empty values represent empty lists.
-/// Invocation constraints are described with <see cref="MSBuildDeclaredIORequiresUnsetAttribute"/>.
 /// Temporary files whose useful lifetime is contained within one invocation and which do not remain after
 /// successful execution are implementation details rather than declared outputs.
 /// The action executor prepares parent directories of declared output files in the execution layout.

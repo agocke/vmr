@@ -678,7 +678,18 @@ namespace Microsoft.Build.Utilities
             string workingDirectory = GetWorkingDirectory();
             if (!string.IsNullOrEmpty(workingDirectory))
             {
-                startInfo.WorkingDirectory = TaskEnvironment.GetAbsolutePath(workingDirectory);
+                startInfo.WorkingDirectory = TaskEnvironment.IsSandboxed
+                    ? TaskEnvironment.GetExecutionDirectory(workingDirectory)
+                    : TaskEnvironment.GetAbsolutePath(workingDirectory);
+            }
+
+            if (TaskEnvironment.IsSandboxed)
+            {
+                startInfo.Environment.Clear();
+                foreach (KeyValuePair<string, string> entry in TaskEnvironment.GetEnvironmentVariables())
+                {
+                    startInfo.Environment[entry.Key] = entry.Value;
+                }
             }
 
             // Apply task-level environment variable overrides (both the obsolete EnvironmentOverride
@@ -716,6 +727,17 @@ namespace Microsoft.Build.Utilities
                     {
                         startInfo.Environment[nameValuePair[0]] = nameValuePair[1];
                     }
+                }
+            }
+
+            if (TaskEnvironment.IsSandboxed)
+            {
+                string scratch = TaskEnvironment.GetEnvironmentVariable("TMPDIR");
+                if (scratch != null)
+                {
+                    startInfo.Environment["TMPDIR"] = scratch;
+                    startInfo.Environment["TMP"] = scratch;
+                    startInfo.Environment["TEMP"] = scratch;
                 }
             }
 
@@ -801,6 +823,19 @@ namespace Microsoft.Build.Utilities
             string responseFileCommands,
             string commandLineCommands)
         {
+            if (TaskEnvironment.IsSandboxed && !string.IsNullOrEmpty(responseFileCommands))
+            {
+                string scratchFile = Path.Combine(TaskEnvironment.GetEnvironmentVariable("TMPDIR"), Guid.NewGuid().ToString("N") + ".rsp");
+                using (var stream = new FileStream(scratchFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream, ResponseFileEncoding))
+                {
+                    writer.Write(ResponseFileEscape(responseFileCommands));
+                }
+
+                commandLineCommands += " " + GetResponseFileSwitch(scratchFile);
+                responseFileCommands = string.Empty;
+            }
+
             if (!UseCommandProcessor)
             {
                 LogPathToTool(ToolExe, pathToTool);
@@ -1500,6 +1535,12 @@ namespace Microsoft.Build.Utilities
         /// <returns>true, if task executes successfully</returns>
         public override bool Execute()
         {
+            if (TaskEnvironment.IsSandboxed && UseCommandProcessor)
+            {
+                Log.LogError("Staged execution does not support UseCommandProcessor.");
+                return false;
+            }
+
             // Let the tool validate its parameters.
             if (!ValidateParameters())
             {

@@ -40,13 +40,9 @@ public sealed class WriteFrameworkPackInputs : TaskBase, IMultiThreadableTask
     public ITaskItem[] PackMembers { get; set; } = [];
     public string RuntimeGraphPath { get; set; } = "";
     public ITaskItem[] RuntimeGraphPaths { get; set; } = [];
-    public bool CapturePlatformSDK { get; set; } = true;
     public string TargetingPackRoot { get; set; } = "";
     public string NetCoreRoot { get; set; } = "";
     public string NETCoreSdkVersion { get; set; } = "";
-    public string TargetPlatformIdentifier { get; set; } = "";
-    public string TargetPlatformVersion { get; set; } = "";
-    public string TargetPlatformDisplayName { get; set; } = "";
     public string PlatformSDKInputsFile { get; set; } = "";
 
     protected override void ExecuteCore()
@@ -190,8 +186,6 @@ public sealed class WriteFrameworkPackInputs : TaskBase, IMultiThreadableTask
                 new XElement("_FrameworkReferenceFetchManifestVersion", "2"),
                 new XElement("_RawFrameworkPackFactsVersion", "2"),
                 new XElement("_FrameworkReferenceConflictFactsVersion", "1"),
-                CapturePlatformSDK ? PlatformSDKInputs.LegacyProperties(
-                    TargetPlatformIdentifier, TargetPlatformVersion, TargetPlatformDisplayName) : null,
                 new XElement("_UsingFrameworkReferenceManifest", "true"),
                 new XElement("DisableCheckingDuplicateNuGetItems", "true"),
                 new XElement("UseAppHostFromAssetsFile", "false")),

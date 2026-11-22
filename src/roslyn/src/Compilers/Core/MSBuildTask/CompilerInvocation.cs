@@ -25,7 +25,7 @@ internal sealed class CompilerInvocation(ManagedCompiler compiler, ITaskItem[] s
         const string prefix = "/__MSBuildSandbox Path/operand ";
         if (Path.DirectorySeparatorChar != '/' || (OutputTrees.Length > 0 && compiler is not Csc) || originalArguments.Contains(prefix))
         {
-            compiler.Log.LogErrorFromResources("FormatCsc.UnsupportedParameter", "UseSandbox (VB generated trees or reserved argument paths)");
+            compiler.Log.LogErrorFromResources("FormatCsc.UnsupportedParameter", "SandboxArguments (VB generated trees or reserved argument paths)");
             return "";
         }
 
@@ -94,7 +94,7 @@ internal sealed class CompilerInvocation(ManagedCompiler compiler, ITaskItem[] s
             }
             if (remaining.Contains(prefix))
             {
-                compiler.Log.LogErrorFromResources("FormatCsc.UnsupportedParameter", "UseSandbox argument quoting");
+                compiler.Log.LogErrorFromResources("FormatCsc.UnsupportedParameter", "SandboxArguments quoting");
                 return "";
             }
             return template;
