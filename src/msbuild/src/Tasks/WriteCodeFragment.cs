@@ -31,7 +31,6 @@ namespace Microsoft.Build.Tasks
     /// Currently only supports writing .NET attributes.
     /// </comment>
     [MSBuildDeclaredIOTask(SandboxVersion = 1)]
-    [MSBuildDeclaredIORequiresUnset(nameof(OutputDirectory))]
     [MSBuildMultiThreadableTask]
     public class WriteCodeFragment : TaskExtension, IMultiThreadableTask
     {

@@ -32,11 +32,6 @@
         <target state="new">The declared path "{0}" contains a wildcard. Supply exact, enumerated file paths.</target>
         <note>{0} is a declared file path.</note>
       </trans-unit>
-      <trans-unit id="InvalidContract">
-        <source>The task "{0}" has an invalid DeclaredIO annotation. MSBuildDeclaredIORequiresUnsetAttribute must specify one parameter name.</source>
-        <target state="new">The task "{0}" has an invalid DeclaredIO annotation. MSBuildDeclaredIORequiresUnsetAttribute must specify one parameter name.</target>
-        <note>{0} is the task type. Do not translate DeclaredIO or MSBuildDeclaredIORequiresUnsetAttribute.</note>
-      </trans-unit>
       <trans-unit id="InvalidEnvironmentValue">
         <source>The environment variable "{0}" has a null value. Supply a string value or omit the variable.</source>
         <target state="new">The environment variable "{0}" has a null value. Supply a string value or omit the variable.</target>
@@ -91,11 +86,6 @@
         <source>BuildProjectFile is not supported by standalone task hosts. Expand child builds during graph construction.</source>
         <target state="new">BuildProjectFile is not supported by standalone task hosts. Expand child builds during graph construction.</target>
         <note>Do not translate BuildProjectFile.</note>
-      </trans-unit>
-      <trans-unit id="ParameterMustBeUnset">
-        <source>The parameter "{0}" must be unset or empty for this task's DeclaredIO contract.</source>
-        <target state="new">The parameter "{0}" must be unset or empty for this task's DeclaredIO contract.</target>
-        <note>{0} is a parameter name. Do not translate DeclaredIO.</note>
       </trans-unit>
       <trans-unit id="PersistentOutputRequired">
         <source>The action "{0}" must declare a persistent regular-file output. Zero-I/O invocations belong in graph construction.</source>

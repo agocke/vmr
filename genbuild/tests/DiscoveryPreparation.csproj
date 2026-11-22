@@ -21,7 +21,7 @@
     <Error Text="Discovery acquisition must not invoke child Restore, including nested Restore with graph-input collection disabled." />
   </Target>
   <Target Name="RejectDiscoveryPreparation"
-          BeforeTargets="_CaptureNuGetInputs;_GenerateFrameworkReferenceFetchManifest;_CaptureApiCompatInputs;_PrepareHardenedGraphInputs;_CaptureHardenedGraphInputs;_CaptureHardenedGraphInputsForFrameworkDiscovery;PrepareProjectReferences"
+          BeforeTargets="_PrepareHardenedGraphInputs;_CaptureHardenedGraphInputs;_CaptureHardenedGraphInputsForFrameworkDiscovery;PrepareProjectReferences"
           Condition="'$(MSBuildHardenedGraph)' != 'true'">
     <Error Text="Discovery facts must come from ordinary NuGet acquisition visits, without child Restore, capture or reference preparation." />
   </Target>

@@ -155,7 +155,6 @@ public sealed class WriteFrameworkRestoreInputs : TaskBase
                         CollectFrameworkPackInputs.Set(item, "Path", path);
                         return (ITaskItem)item;
                     })).ToArray(),
-                    CapturePlatformSDK = false,
                     PlatformSDKInputsFile = Path.Combine(Absolute(first, "ResourceDirectory"), "platform-sdk-display-names.g.props"),
                 });
             }

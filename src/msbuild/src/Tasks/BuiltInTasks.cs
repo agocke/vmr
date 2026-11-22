@@ -33,14 +33,12 @@ namespace Microsoft.Build.Tasks
             Utilities.Task.RegisterTask<Touch>();
             Utilities.Task.RegisterTask<WriteLinesToFile>();
             Utilities.Task.RegisterTask<ReadLinesFromFile>();
-            Utilities.Task.RegisterTask<WriteCleanFileWritesImport>();
             Utilities.Task.RegisterTask<WritePlatformSDKRestoreImport>();
             Utilities.Task.RegisterTask<ValidateHardenedAssemblySearchPaths>();
             Utilities.Task.RegisterTask<ResolveReferencePaths>();
             Utilities.Task.RegisterTask<ResolveILLinkInputs>();
             Utilities.Task.RegisterTask<WriteUnmanagedRegistrationCacheImport>();
             Utilities.Task.RegisterTask<ReconcileCleanFileWrites>();
-            Utilities.Task.RegisterTask<WriteFileFingerprint>();
         }
     }
 }

@@ -21,7 +21,6 @@ public sealed class FormatCsc : Csc
     public bool DeterministicSourcePaths { get; set; }
     public string? CompilerToolExe { get; set; }
     public string? CompilerToolPath { get; set; }
-    public bool UseSandbox { get; set; }
 
     [Output]
     public string CompilerArguments { get; private set; } = "";
@@ -62,7 +61,7 @@ public sealed class FormatCsc : Csc
         PathMappings = invocation.PathMappings;
         SandboxArguments = "";
         ArgumentPaths = Array.Empty<ITaskItem>();
-        if (UseSandbox || System.IO.Path.DirectorySeparatorChar == '/')
+        if (System.IO.Path.DirectorySeparatorChar == '/')
         {
             SandboxArguments = invocation.FormatSandboxArguments(CompilerArguments, GenerateResponseFileContents);
             ArgumentPaths = invocation.ArgumentPaths;

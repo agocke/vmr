@@ -46,15 +46,9 @@ namespace Microsoft.Build.UnitTests
         {
             MSBuildDeclaredIOTaskAttribute task =
                 typeof(DeclaredIOTask).GetCustomAttribute<MSBuildDeclaredIOTaskAttribute>();
-            MSBuildDeclaredIORequiresUnsetAttribute requiresUnset =
-                typeof(DeclaredIOTask).GetCustomAttribute<MSBuildDeclaredIORequiresUnsetAttribute>();
 
             task.ShouldNotBeNull();
-            requiresUnset.ShouldNotBeNull();
-            requiresUnset.ParameterName.ShouldBe("LegacyDirectory");
             typeof(DerivedDeclaredIOTask).GetCustomAttribute<MSBuildDeclaredIOTaskAttribute>()
-                .ShouldBeNull();
-            typeof(DerivedDeclaredIOTask).GetCustomAttribute<MSBuildDeclaredIORequiresUnsetAttribute>()
                 .ShouldBeNull();
         }
     }
@@ -85,7 +79,6 @@ namespace Microsoft.Build.UnitTests
     }
 
     [MSBuildDeclaredIOTask]
-    [MSBuildDeclaredIORequiresUnset("LegacyDirectory")]
     internal class DeclaredIOTask;
 
     internal sealed class DerivedDeclaredIOTask : DeclaredIOTask;

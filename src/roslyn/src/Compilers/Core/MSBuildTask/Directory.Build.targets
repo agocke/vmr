@@ -13,7 +13,7 @@
     <CompilerVersionTargetsFile Include="$(IntermediateOutputPath)Microsoft.Managed.Core.CurrentVersions.targets" />
   </ItemGroup>
   <Target Name="UseGenBuildMSBuildUtilities" BeforeTargets="ResolveAssemblyReferences" DependsOnTargets="ResolvePackageAssets">
-    <Error Condition="!Exists('$(GenBuildMSBuildUtilitiesAssembly)')" Text="Build the source MSBuild Utilities netstandard2.0 component first, or set GenBuildMSBuildUtilitiesAssembly to a reference containing SandboxedToolTask." />
+    <Error Condition="!Exists('$(GenBuildMSBuildUtilitiesAssembly)')" Text="Build the source MSBuild Utilities netstandard2.0 component first, or set GenBuildMSBuildUtilitiesAssembly to a reference matching the source Framework assembly." />
     <Error Condition="!Exists('$(GenBuildMSBuildFrameworkAssembly)')" Text="Build the source MSBuild Framework component first, or set GenBuildMSBuildFrameworkAssembly to a reference containing the staged file-access APIs." />
     <ItemGroup>
       <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Build.Framework'" />

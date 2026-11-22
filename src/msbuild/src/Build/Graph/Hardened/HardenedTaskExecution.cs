@@ -34,19 +34,15 @@ internal sealed class HardenedTaskDescriptor
 
     internal HardenedTaskDescriptor(
         HardenedTaskClassification classification,
-        IReadOnlyList<string> requiredUnsetParameters = null,
         IReadOnlyList<string> inputPathParameters = null,
         IReadOnlyList<string> outputPathParameters = null)
     {
         Classification = classification;
-        RequiredUnsetParameters = requiredUnsetParameters ?? [];
         InputPathParameters = inputPathParameters ?? [];
         OutputPathParameters = outputPathParameters ?? [];
     }
 
     internal HardenedTaskClassification Classification { get; }
-
-    internal IReadOnlyList<string> RequiredUnsetParameters { get; }
 
     internal IReadOnlyList<string> InputPathParameters { get; }
 
@@ -112,15 +108,13 @@ internal static class HardenedTaskClassificationResolver
 
     private static HardenedTaskDescriptor CreateDescriptor(LoadedType loadedType)
     {
-        if (!loadedType.HasMSBuildDeclaredIOTaskAttribute ||
-            !loadedType.HasValidMSBuildDeclaredIOAttributes)
+        if (!loadedType.HasMSBuildDeclaredIOTaskAttribute)
         {
             return HardenedTaskDescriptor.Unaudited;
         }
 
         return new HardenedTaskDescriptor(
             HardenedTaskClassification.DeclaredIO,
-            loadedType.DeclaredIORequiredUnsetParameters,
             s_declaredIOInputPathParameters,
             s_declaredIOOutputPathParameters);
     }

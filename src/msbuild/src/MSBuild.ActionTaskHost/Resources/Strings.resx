@@ -36,10 +36,6 @@
     <value>The environment variable "{0}" has a null value. Supply a string value or omit the variable.</value>
     <comment>{0} is an environment variable name.</comment>
   </data>
-  <data name="InvalidContract" xml:space="preserve">
-    <value>The task "{0}" has an invalid DeclaredIO annotation. MSBuildDeclaredIORequiresUnsetAttribute must specify one parameter name.</value>
-    <comment>{0} is the task type. Do not translate DeclaredIO or MSBuildDeclaredIORequiresUnsetAttribute.</comment>
-  </data>
   <data name="InvalidParameter" xml:space="preserve">
     <value>The parameter "{0}" is not a writable task parameter of "{1}". Supply a public task parameter, not a host service.</value>
     <comment>{0} is a parameter name; {1} is the task type.</comment>
@@ -71,10 +67,6 @@
   <data name="NestedBuildNotSupported" xml:space="preserve">
     <value>BuildProjectFile is not supported by standalone task hosts. Expand child builds during graph construction.</value>
     <comment>Do not translate BuildProjectFile.</comment>
-  </data>
-  <data name="ParameterMustBeUnset" xml:space="preserve">
-    <value>The parameter "{0}" must be unset or empty for this task's DeclaredIO contract.</value>
-    <comment>{0} is a parameter name. Do not translate DeclaredIO.</comment>
   </data>
   <data name="PersistentOutputRequired" xml:space="preserve">
     <value>The action "{0}" must declare a persistent regular-file output. Zero-I/O invocations belong in graph construction.</value>

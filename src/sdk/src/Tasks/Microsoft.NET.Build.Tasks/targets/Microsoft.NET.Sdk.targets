@@ -1310,7 +1310,6 @@ Copyright (c) .NET Foundation. All rights reserved.
       <_HardenedSatelliteCscArgumentPath Remove="@(_HardenedSatelliteCscArgumentPath)" />
     </ItemGroup>
     <FormatCsc Condition="'$(MSBuildHardenedGraph)' == 'true'"
-               UseSandbox="$(MSBuildSandboxToolTasks)"
                DeclaredInputs="" DeclaredOutputs=""
                SourceRoots="@(SourceRoot)"
                DeterministicSourcePaths="$(DeterministicSourcePaths)"
@@ -1344,7 +1343,6 @@ Copyright (c) .NET Foundation. All rights reserved.
       <Output TaskParameter="PathMappings" ItemName="_HardenedSatelliteCscPathMapping" />
     </FormatCsc>
     <CompileManaged Condition="'$(MSBuildHardenedGraph)' == 'true'"
-                UseSandbox="$(MSBuildSandboxToolTasks)"
                 SandboxArguments="$(_HardenedSatelliteCscSandboxArguments)"
                 ArgumentPaths="@(_HardenedSatelliteCscArgumentPath)"
                 DotNetHost="$(DOTNET_HOST_PATH)"
@@ -1681,23 +1679,17 @@ Copyright (c) .NET Foundation. All rights reserved.
     <TargetPlatformMoniker>$(TargetPlatformIdentifier),Version=$(TargetPlatformVersion)</TargetPlatformMoniker>
     <TargetPlatformDisplayName Condition="'$(MSBuildHardenedGraph)' != 'true'">$([Microsoft.Build.Utilities.ToolLocationHelper]::GetPlatformSDKDisplayName($(TargetPlatformIdentifier), $(TargetPlatformVersion)))</TargetPlatformDisplayName>
     <_UsingPreparedTargetPlatformDisplayName Condition="'$(MSBuildHardenedGraph)' == 'true'">true</_UsingPreparedTargetPlatformDisplayName>
-    <TargetPlatformDisplayName Condition="'$(MSBuildHardenedGraph)' == 'true' And '$(_FrameworkPackDirectInputs)' != 'true'">$(_FrameworkReferenceManifestTargetPlatformDisplayName)</TargetPlatformDisplayName>
   </PropertyGroup>
 
   <UsingTask TaskName="GetPlatformSDKDisplayNameFromInputs" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
   <Target Name="_ValidatePreparedTargetPlatformDisplayName"
           BeforeTargets="GetTargetFrameworksWithPlatformForSingleTargetFramework;GetTargetPathWithTargetPlatformMoniker;_CheckForInvalidConfigurationAndPlatform;Build"
           Condition="'$(_UsingPreparedTargetPlatformDisplayName)' == 'true'">
-    <NETSdkError Condition="('$(_FrameworkPackDirectInputs)' == 'true' And '$(_PlatformSDKDisplayNamesVersion)' != '1') Or
-                           ('$(_FrameworkPackDirectInputs)' != 'true' And
-                           ('$(_FrameworkReferencePlatformSDKFactsVersion)' != '1' or
-                           '$(_FrameworkReferenceManifestTargetPlatformIdentifier)' != '$(TargetPlatformIdentifier)' or
-                           '$(_FrameworkReferenceManifestTargetPlatformVersion)' != '$(TargetPlatformVersion)'))"
+    <NETSdkError Condition="'$(_PlatformSDKDisplayNamesVersion)' != '1'"
                  ResourceName="InvalidPlatformSDKInputFacts"
                  DeclaredInputs="" DeclaredOutputs=""
                  FormatArguments="$(TargetPlatformIdentifier);$(TargetPlatformVersion)" />
-    <GetPlatformSDKDisplayNameFromInputs Condition="'$(_FrameworkPackDirectInputs)' == 'true'"
-                                        InputsVersion="$(_PlatformSDKDisplayNamesVersion)"
+    <GetPlatformSDKDisplayNameFromInputs InputsVersion="$(_PlatformSDKDisplayNamesVersion)"
                                         SdkDisplayNames="@(_PlatformSDKDisplayName)"
                                         TargetPlatformIdentifier="$(TargetPlatformIdentifier)"
                                         TargetPlatformVersion="$(TargetPlatformVersion)"

@@ -186,7 +186,7 @@ public sealed class SandboxedToolTask_Tests
         using var fixture = new Fixture();
         Directory.CreateDirectory(Path.GetDirectoryName(fixture.Output)!);
         Probe task = fixture.Create("ordinary");
-        task.UseSandbox = false;
+        task.Stage = false;
         task.DeclaredInputs = [];
         task.DeclaredOutputs = [];
         task.Execute().ShouldBeTrue(fixture.Engine.Log);
@@ -237,7 +237,7 @@ public sealed class SandboxedToolTask_Tests
         internal Probe Create(string mode) => new()
         {
             BuildEngine = Engine,
-            UseSandbox = true,
+            Stage = true,
             TaskEnvironment = TaskEnvironment.CreateWithProjectDirectoryAndEnvironment(Root, new Dictionary<string, string>
             {
                 ["TMPDIR"] = Root,
@@ -253,8 +253,11 @@ public sealed class SandboxedToolTask_Tests
         public void Dispose() => Directory.Delete(Root, recursive: true);
     }
 
-    private sealed class Probe : SandboxedToolTask
+    private sealed class Probe : ToolTask
     {
+        internal bool Stage { get; set; }
+        internal ITaskItem[] DeclaredInputs { get; set; } = [];
+        internal ITaskItem[] DeclaredOutputs { get; set; } = [];
         internal string Mode { get; set; } = "";
         internal string StagedDirectory { get; private set; } = "";
         internal string StagedInput { get; private set; } = "";
@@ -268,17 +271,66 @@ public sealed class SandboxedToolTask_Tests
         protected override string GenerateFullPathToTool() => "/bin/sh";
         protected override string GetWorkingDirectory() => TaskEnvironment.ProjectDirectory;
 
-        protected override ITaskItem[] GetToolOutputs()
-            => Mode == "host-output" ? [DeclaredOutputs[0]] : base.GetToolOutputs();
+        public override bool Execute()
+        {
+            if (!Stage)
+            {
+                return base.Execute();
+            }
+
+            FileStagingContext? context = null;
+            string? previousTmp = TaskEnvironment.GetEnvironmentVariable("TMPDIR");
+            bool success = false;
+            try
+            {
+                context = new FileStagingContext(TaskEnvironment);
+                ITaskItem[] outputs = Mode == "host-output" ? [DeclaredOutputs[0]] : DeclaredOutputs;
+                context.Prepare(DeclaredInputs, outputs);
+                TaskEnvironment.SetFilePathResolvers(
+                    path => context.MapFile(path, input: true),
+                    path => context.MapFile(path, input: false),
+                    context.WorkingDirectory,
+                    context.MapDirectory);
+                foreach (KeyValuePair<string, string> entry in context.Environment)
+                {
+                    TaskEnvironment.SetEnvironmentVariable(entry.Key, entry.Value);
+                }
+
+                TaskEnvironment.SetEnvironmentVariable("DOTNET_STARTUP_HOOKS", null);
+                foreach (string variable in new[] { "TMPDIR", "TMP", "TEMP" })
+                {
+                    TaskEnvironment.SetEnvironmentVariable(variable, context.Scratch);
+                }
+
+                success = base.Execute() && !HasLoggedErrors && !ToolCanceled.WaitOne(0);
+                if (success)
+                {
+                    context.Publish();
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or PlatformNotSupportedException or System.ComponentModel.Win32Exception)
+            {
+                Log.LogErrorFromException(ex, showStackTrace: false);
+                success = false;
+            }
+            finally
+            {
+                TaskEnvironment.SetFilePathResolvers(null, null, null);
+                TaskEnvironment.SetEnvironmentVariable("TMPDIR", previousTmp);
+                context?.Cleanup();
+            }
+
+            return success;
+        }
 
         protected override string GenerateCommandLineCommands()
         {
-            StagedInput = MapInputPath("input with spaces.txt");
-            StagedOutput = MapOutputPath(Path.Combine("out", "result.txt"));
-            StagedDirectory = MapDirectory(".");
-            if (IsSandboxed)
+            StagedInput = TaskEnvironment.IsSandboxed ? TaskEnvironment.GetInputPath("input with spaces.txt").Value : "input with spaces.txt";
+            StagedOutput = TaskEnvironment.IsSandboxed ? TaskEnvironment.GetOutputPath(Path.Combine("out", "result.txt")).Value : Path.Combine("out", "result.txt");
+            StagedDirectory = TaskEnvironment.IsSandboxed ? TaskEnvironment.GetExecutionDirectory(".").Value : ".";
+            if (TaskEnvironment.IsSandboxed)
             {
-                Scratch = SandboxTemporaryDirectory;
+                Scratch = TaskEnvironment.GetEnvironmentVariable("TMPDIR")!;
                 OwnedRoot = Path.GetDirectoryName(Scratch)!;
                 if (OperatingSystem.IsLinux())
                 {
@@ -286,10 +338,11 @@ public sealed class SandboxedToolTask_Tests
                 }
             }
 
-            return $"\"{MapInputPath("tool.sh")}\" \"{StagedInput}\" \"{StagedOutput}\" \"{StagedDirectory}\" {Mode}";
+            string script = TaskEnvironment.IsSandboxed ? TaskEnvironment.GetInputPath("tool.sh").Value : "tool.sh";
+            return $"\"{script}\" \"{StagedInput}\" \"{StagedOutput}\" \"{StagedDirectory}\" {Mode}";
         }
 
-        protected override string GenerateResponseFileCommands() => IsSandboxed ? "response contents\n" : "";
+        protected override string GenerateResponseFileCommands() => TaskEnvironment.IsSandboxed ? "response contents\n" : "";
         protected override string ResponseFileEscape(string responseString) => "escaped " + responseString;
         protected override string GetResponseFileSwitch(string responseFilePath) => "\"" + responseFilePath + "\"";
 

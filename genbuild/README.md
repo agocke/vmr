@@ -26,7 +26,7 @@ SDK, templates, workloads, or a runtime.
 `genbuild.proj` is the complete build entry point. `genbuild.csproj` only compiles
 the CLI; building that project alone does not assemble its toolset.
 The compiler tasks reference source-built MSBuild Framework and Utilities for
-the task environment and `SandboxedToolTask`. The component pipeline builds
+the task environment. The component pipeline builds
 their `netstandard2.0` compile-time contracts first and ships the modern
 implementations. Building the Roslyn task project separately requires those
 components first, or explicit `GenBuildMSBuildFrameworkAssembly` and
@@ -209,8 +209,8 @@ properties and private runtime artifact/publication paths remain explicit.
 
 ## Action-host staged file access
 
-The action host stages every admitted action by default, using the same
-declared-file staging helper as `SandboxedToolTask`. Tasks retain their logical
+The action host stages every admitted action by default using `FileStagingContext`.
+Tasks retain their logical
 parameters, item identities, metadata and `TaskEnvironment.GetAbsolutePath`
 results. At actual file-access boundaries, task implementations use
 `TaskEnvironment.GetInputPath` or `GetOutputPath`; the host checks the existing
@@ -229,7 +229,7 @@ outputs before publication, and cleans staging on success and failure.
 
 Compiler tools reuse this host context rather than nesting another sandbox.
 On the supported Linux execution platform, formatters emit typed argument
-bindings even without `MSBuildSandboxToolTasks=true`. Structural directory
+bindings. Structural directory
 operands use `TaskEnvironment.GetExecutionDirectory`; this does not stage a
 directory tree or authorize member discovery. The host finalizes compiler
 archive/dyndep outputs inside staging before publishing any declared file.
@@ -303,68 +303,33 @@ unchanged. This is experimental Linux read/execute enforcement, not write,
 network, metadata or adversarial confinement, and not a new complete syscall
 audit or performance comparison.
 
-## Opt-in staged compiler execution
+## Clean-build performance and semantic equivalence (`sfx-src.proj`)
 
-In the earlier compiler-only toolset, Linux with modern .NET supports
-`-p:MSBuildSandboxToolTasks=true` on `genbuild build` to stage C#/VB compilation.
-That option defaults off; ordinary `Csc`/`Vbc` tasks remain unchanged. The newer
-action-host migration above is separate. Neither adds Restore discovery.
+Clean-build comparisons on the optimized standalone toolset (`sfx-src.proj`,
+5,320 actions, 500 compiler invocations, 3,229 published outputs) at 8 and 16
+jobs:
 
-`Microsoft.Build.Utilities.SandboxedToolTask` creates a private execution root,
-symlinks only declared input files while preserving directory layout, and
-provides `MapInputPath`, `MapOutputPath` and `MapDirectory` to tool authors.
-`CompileManaged` uses a response template regenerated from typed formatter
-properties and explicit path bindings, not replacements of original path
-strings in opaque arguments or file contents. It maps the host/compiler,
-working directory and deterministic path maps, and uses private response-file
-and temporary-file scratch. All tool-produced declared outputs must validate as
-regular files before publication. Each file is published atomically; the output
-set is not a transaction if publication itself fails.
-
-This is **staging, not OS confinement**. Absolute-path escapes, writes through
-input symlinks, network access and ambient runtime/loader reads remain possible.
-Do not treat input symlinks as read-only, infer hermeticity, or use this as a
-security boundary. Analyzer configs are staged as ordinary declared input files:
-their command-line paths are mapped, but their contents are neither inspected nor
-rewritten. Relative configs retain the staged directory hierarchy. Config
-producers that depend on raw absolute paths must adapt their authoring; staging
-does not repair per-file selectors or path-valued settings. C# generated-source
-trees use the existing declared-root archive/materializer protocol: stage the
-physical archive, retain logical generated-source paths, and let the action host
-write dyndep before materialization. No tree members are discovered during graph
-construction. VB generated-source archives remain unsupported. Other
-platforms/runtimes reject opt-in staging rather than falling back silently.
-
-`Smoke.proj -t:TestSandboxedCompilers` exercises staged C#, public signing, VB,
-explicit VB runtime inputs, DLL/PDB/reference/XML byte parity, consumer execution,
-no-work reuse and failed-compilation output preservation. The Utilities tests
-cover staging, cancellation and publication failures.
-`TestSandboxedCompilerGeneratedFiles` runs the generated-source encoding,
-logical-path, recovery, ownership, empty-tree and failure checks in staged mode.
-`TestSandboxedSatelliteSource` covers SDK satellite formatting and execution with
-the same staging option and typed argument bindings, and rejects silent fallback.
-Private full managed-libraries validation completes all 5,321 Ninja steps at
-`-j4`, with all 500 compilers staged (including 143 satellites and CoreLib's
-generated-source tree), followed by a no-work repeat. Isolated Linux compiler
-traces verify mapped executable/source paths; the complete runtime-libraries
-read audit below predates staging and does not validate this new execution mode.
-
-An eight-job comparison with the frozen compiler-only toolset produced:
-
-| Mode | Restore | Graph generation | Build/execution | Total |
-|---|---:|---:|---:|---:|
-| Ordinary MSBuild `-m:8` | 64.1s | Included in Build | 806.0s | 870.1s |
-| Prototype, Ninja `-j8` | 77.9s | 591.1s | 325.8s | 994.8s |
+| Mode | Restore | Graph generation | Build/execution | Total | Repeat no-op |
+|---|---:|---:|---:|---:|---:|
+| Ordinary MSBuild `-m:8` | 27.6s | Included in Build | 677.5s | 705.0s | 41.6s |
+| Prototype, Ninja `-j8` | 34.1s | 165.2s | 287.0s | 486.2s | 1.2s |
+| Ordinary MSBuild `-m:16` | 24.9s | Included in Build | 564.7s | 589.6s | 34.3s |
+| Prototype, Ninja `-j16` | 34.1s | 165.2s | 202.1s | 401.3s | 1.2s |
 
 These are single sequential shared-host, cold-product/warm-package-cache
 observations, not a statistical benchmark or developer-default compiler-server
 comparison. Both modes use matching compiler binaries, no compiler server and
-no node reuse. Ordinary Build uses all eight node IDs; the prototype reaches
-eight concurrent actions/compilers, but hardened graph generation still forces
-one construction node. All 500 compiler output identities match. Published
-inventories match at 3,229 paths, with every non-DLL/PDB file byte-identical;
-1,761 DLL/PDB paths differ. The execution-only number excludes the prototype's
-dominant graph-generation cost.
+no node reuse. Ordinary Build uses all configured worker nodes (`1..8` and
+`1..16`); the prototype reaches 8 and 16 concurrent actions/compilers, while
+hardened graph generation uses one construction node.
+
+Published path inventories match at 3,229 paths (`1,468` files byte-identical,
+including 100% of non-DLL/PDB files). Across all `1,487` published `.dll`
+assemblies, assembly identities, managed resources, user strings, RVA field
+bytes, assembly references and metadata table row counts match with zero
+differences, and normalizing metadata tokens and `/pathmap` file-local type
+checksums makes all method signatures, IL bodies, locals and exception regions
+match with zero differences.
 
 ## Linux read audit
 
@@ -1036,10 +1001,8 @@ Ordinary graph-input preparation now captures the complete assets JSON as
 item/property facts under `obj/nugetinputs/`, including framework/RID data,
 ordered package folders, dependencies, asset metadata and unknown fields.
 This preserves underlying data rather than freezing selected package-task
-outputs. A separate zero-I/O `ReadNuGetAssets` task now exposes an explicitly
-named target's libraries, asset groups, dependencies and file inventory directly
-from these facts. Hardened SDK Build now imports the facts automatically and
-selects a separate zero-I/O `ResolveNuGetAssets` task. It reuses SDK package
+outputs. Hardened SDK Build imports the facts automatically and
+selects a zero-I/O `ResolveNuGetAssets` task. It reuses SDK package
 policy over a direct model projection and direct item sink, without NuGet's
 ambient JSON reader, package probing or binary asset cache. Restore additionally
 records selected package locations, related-file presence, locale normalization

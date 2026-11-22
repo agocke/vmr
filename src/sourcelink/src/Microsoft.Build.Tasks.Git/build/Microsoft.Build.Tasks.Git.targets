@@ -2,6 +2,7 @@
 <Project>
   <PropertyGroup>
     <!-- Keep replay outside Common's automatic project-extension imports so Restore can skip stale snapshots. -->
+    <_GraphInputsConfiguration Condition="'$(MSBuildRestoreGraphInputs)' == 'true' or '$(MSBuildHardenedGraph)' == 'true'">$(Configuration)/$(Platform)/$(TargetFramework)/</_GraphInputsConfiguration>
     <SourceControlFetchManifestPath Condition="'$(SourceControlFetchManifestPath)' == ''">$(MSBuildProjectExtensionsPath)sourcelink/$(_GraphInputsConfiguration)$(MSBuildProjectFile).g.targets</SourceControlFetchManifestPath>
     <SourceControlFetchManifestPath>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(SourceControlFetchManifestPath)'))</SourceControlFetchManifestPath>
   </PropertyGroup>

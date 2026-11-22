@@ -188,7 +188,6 @@
       <_HardenedCscTree Remove="@(_HardenedCscTree)" />
     </ItemGroup>
     <FormatCsc Condition="'$(MSBuildHardenedGraph)' == 'true' and '%(_CoreCompileResourceInputs.WithCulture)' != 'true'"
-         UseSandbox="$(MSBuildSandboxToolTasks)"
          DeclaredInputs="" DeclaredOutputs=""
          CompilerToolExe="$(CscToolExe)"
          CompilerToolPath="$(CscToolPath)"
@@ -288,7 +287,6 @@
     </ResolveCompilerDependencies>
 
     <CompileManaged Condition="'$(MSBuildHardenedGraph)' == 'true'"
-                UseSandbox="$(MSBuildSandboxToolTasks)"
                 SandboxArguments="$(_HardenedCscSandboxArguments)"
                 ArgumentPaths="@(_HardenedCscArgumentPath)"
                 DotNetHost="$(DOTNET_HOST_PATH)"

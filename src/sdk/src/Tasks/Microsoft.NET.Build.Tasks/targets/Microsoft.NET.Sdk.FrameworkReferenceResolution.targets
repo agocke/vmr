@@ -25,15 +25,7 @@ Copyright (c) .NET Foundation. All rights reserved.
   <UsingTask TaskName="Microsoft.NET.Build.Tasks.Prepared.ProcessFrameworkReferences" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
   <UsingTask TaskName="ResolveAppHosts" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' != 'true'" />
   <UsingTask TaskName="Microsoft.NET.Build.Tasks.Prepared.ResolveAppHosts" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
-  <UsingTask TaskName="WriteFrameworkReferenceFetchManifest" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
-  <UsingTask TaskName="WriteFrameworkPackInputs" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
   <UsingTask TaskName="CollectFrameworkPackInputs" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
-
-  <PropertyGroup>
-    <_FrameworkReferenceFetchDependsOn>ResolveTargetingPackAssets;_CollectFrameworkReferenceFetchManifestRuntimeFrameworks;_GetAppHostPaths</_FrameworkReferenceFetchDependsOn>
-    <_FrameworkReferenceFetchDependsOn Condition="'$(MSBuildRestoreGraphInputs)' == 'true'">ProcessFrameworkReferences;_CaptureNuGetInputs</_FrameworkReferenceFetchDependsOn>
-    <_FrameworkReferenceFetchDependsOn Condition="'$(_FrameworkPackDirectInputs)' == 'true'"></_FrameworkReferenceFetchDependsOn>
-  </PropertyGroup>
 
   <Target Name="_CollectFrameworkPackInputRequest"
           BeforeTargets="_GenerateProjectRestoreGraphPerFramework"
@@ -57,63 +49,6 @@ Copyright (c) .NET Foundation. All rights reserved.
       NETCoreSdkVersion="$(NETCoreSdkVersion)">
       <Output TaskParameter="Bindings" ItemName="_RestoreGraphEntry" />
     </CollectFrameworkPackInputs>
-  </Target>
-
-  <Target Name="_CollectFrameworkReferenceFetchManifestRuntimeFrameworks"
-          DependsOnTargets="ProcessFrameworkReferences">
-    <ItemGroup>
-      <_FrameworkReferenceFetchManifestRuntimeFramework Include="@(RuntimeFramework)" />
-    </ItemGroup>
-  </Target>
-
-  <Target Name="_GenerateFrameworkReferenceFetchManifest"
-          AfterTargets="Restore"
-          DependsOnTargets="_InvalidateUnsupportedFrameworkReferenceFetchManifest;_ReportUnsupportedFrameworkReferenceFetchManifestProfile;$(_FrameworkReferenceFetchDependsOn)"
-          Condition="'$(_FrameworkPackDirectInputs)' != 'true' and '$(MSBuildHardenedGraph)' != 'true' and
-                     '$(MSBuildRestoreGraphInputs)' != 'true' and '$(EnableFrameworkReferenceFetchManifest)' == 'true' and '$(MSBuildIsRestoring)' == 'true'">
-    <!-- Project-declared references stay in authoring and use path-only resolution during hardened Build. -->
-    <ItemGroup Condition="'$(MSBuildRestoreGraphInputs)' != 'true'">
-      <_FrameworkReferenceFetchManifestCompileReference Include="@(Reference)"
-                                                       Condition="'%(Reference.FrameworkReferenceName)' != ''" />
-      <_FrameworkReferenceFetchManifestAnalyzer Include="@(Analyzer)"
-                                               Condition="'%(Analyzer.FrameworkReferenceName)' != ''" />
-    </ItemGroup>
-    <WriteFrameworkReferenceFetchManifest
-      Condition="'$(MSBuildRestoreGraphInputs)' != 'true'"
-      OutputFile="$(FrameworkReferenceFetchManifestPath)"
-      TargetFramework="$(TargetFramework)"
-      TargetPlatformIdentifier="$(TargetPlatformIdentifier)"
-      TargetPlatformVersion="$(TargetPlatformVersion)"
-      TargetPlatformDisplayName="$(TargetPlatformDisplayName)"
-      CompileReferences="@(_FrameworkReferenceFetchManifestCompileReference)"
-      Analyzers="@(_FrameworkReferenceFetchManifestAnalyzer)"
-      RuntimeFrameworks="@(_FrameworkReferenceFetchManifestRuntimeFramework)"
-      ResolvedFrameworkReferences="@(ResolvedFrameworkReference)"
-      PlatformManifests="@(PlatformManifestsFromTargetingPacks)"
-      PackageOverrides="@(_TargetingPackConflictOverride)"
-      PreferredPackages="$(PackageConflictPreferredPackages)"
-      AppHostSourcePath="$(AppHostSourcePath)"
-      AppHostRuntimeIdentifier="$(AppHostRuntimeIdentifier)" />
-
-    <PropertyGroup>
-      <FrameworkPackResourceDirectory Condition="'$(FrameworkPackResourceDirectory)' == '' And '$(MSBuildGraphSdkBindingsDirectory)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(MSBuildGraphSdkBindingsDirectory)', 'framework-pack-resources'))</FrameworkPackResourceDirectory>
-      <FrameworkPackResourceDirectory Condition="'$(FrameworkPackResourceDirectory)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(MSBuildProjectExtensionsPath)', 'framework-pack-resources'))</FrameworkPackResourceDirectory>
-    </PropertyGroup>
-    <WriteFrameworkPackInputs Condition="'$(MSBuildRestoreGraphInputs)' == 'true' And '$(_FrameworkPackDirectInputs)' != 'true'"
-      OutputFile="$(FrameworkReferenceFetchManifestPath)"
-      ResourceDirectory="$(FrameworkPackResourceDirectory)"
-      LookupFacts="@(_FrameworkPackLookup)"
-      VersionFacts="@(_FrameworkPackVersion)"
-      PackRequests="@(TargetingPack);@(RuntimePack);@(AppHostPack);@(SingleFileHostPack);@(ComHostPack);@(IjwHostPack);@(Crossgen2Pack);@(HostILCompilerPack);@(TargetILCompilerPack);@(PackAsToolShimAppHostPack)"
-      PackageFolders="@(_FrameworkPackPackageFolder)"
-      PackMembers="@(FrameworkPackMember)"
-      RuntimeGraphPath="$(RuntimeIdentifierGraphPath)"
-      TargetingPackRoot="$(NetCoreTargetingPackRoot)"
-      NetCoreRoot="$(NetCoreRoot)"
-      NETCoreSdkVersion="$(NETCoreSdkVersion)"
-      TargetPlatformIdentifier="$(TargetPlatformIdentifier)"
-      TargetPlatformVersion="$(TargetPlatformVersion)"
-      TargetPlatformDisplayName="$(TargetPlatformDisplayName)" />
   </Target>
 
 
@@ -371,49 +306,6 @@ Copyright (c) .NET Foundation. All rights reserved.
 
   <UsingTask TaskName="ResolveFrameworkReferences" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' != 'true'" />
   <UsingTask TaskName="Microsoft.NET.Build.Tasks.Prepared.ResolveFrameworkReferences" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
-
-  <Target Name="_ResolveFrameworkReferenceManifest"
-          BeforeTargets="ResolveFrameworkReferences;ResolveTargetingPackAssets"
-          Condition="'$(_UsingFrameworkReferenceManifest)' == 'true' And '$(_RawFrameworkPackFactsVersion)' == ''">
-    <ItemGroup>
-      <ResolvedFrameworkReference Include="@(_FrameworkReferenceManifestFrameworkReference)"
-                                  Condition="'%(_FrameworkReferenceManifestFrameworkReference.TargetFramework)' == '$(TargetFramework)'"
-                                  RemoveMetadata="TargetFramework" />
-      <RuntimeFramework Include="@(_FrameworkReferenceManifestRuntimeFramework)"
-                        Condition="'%(_FrameworkReferenceManifestRuntimeFramework.TargetFramework)' == '$(TargetFramework)'"
-                        RemoveMetadata="TargetFramework;FrameworkReference" />
-      <ReferencePath Include="@(_FrameworkReferenceManifestCompileReference)"
-                     Condition="'%(_FrameworkReferenceManifestCompileReference.TargetFramework)' == '$(TargetFramework)'"
-                     RemoveMetadata="TargetFramework;FrameworkReference">
-        <Private>false</Private>
-        <ExternallyResolved>true</ExternallyResolved>
-        <ReferenceSourceTarget>FrameworkReferenceManifest</ReferenceSourceTarget>
-      </ReferencePath>
-      <Analyzer Include="@(_FrameworkReferenceManifestAnalyzer)"
-                Condition="'%(_FrameworkReferenceManifestAnalyzer.TargetFramework)' == '$(TargetFramework)'"
-                RemoveMetadata="TargetFramework;FrameworkReference" />
-      <PackageConflictOverrides Include="@(_FrameworkReferenceManifestPackageOverride)"
-                                Condition="'%(_FrameworkReferenceManifestPackageOverride.TargetFramework)' == '$(TargetFramework)'"
-                                RemoveMetadata="TargetFramework;FrameworkReference" />
-      <_PreparedPlatformConflictItem Include="@(_FrameworkReferenceManifestPlatformItem)"
-                                     Condition="'%(_FrameworkReferenceManifestPlatformItem.TargetFramework)' == '$(TargetFramework)'"
-                                     RemoveMetadata="TargetFramework;FrameworkReference" />
-      <_PreparedPreferredPackage Include="@(_FrameworkReferenceManifestPreferredPackage)"
-                                 Condition="'%(_FrameworkReferenceManifestPreferredPackage.TargetFramework)' == '$(TargetFramework)'"
-                                 RemoveMetadata="TargetFramework;FrameworkReference" />
-      <_SelectedFrameworkReferenceManifestAppHost Include="@(_FrameworkReferenceManifestAppHost)"
-                                                  Condition="'%(_FrameworkReferenceManifestAppHost.TargetFramework)' == '$(TargetFramework)'"
-                                                  RemoveMetadata="TargetFramework;FrameworkReference" />
-    </ItemGroup>
-
-    <PropertyGroup Condition="'@(_SelectedFrameworkReferenceManifestAppHost)' != ''">
-      <AppHostSourcePath Condition="'$(AppHostSourcePath)' == ''">@(_SelectedFrameworkReferenceManifestAppHost)</AppHostSourcePath>
-      <AppHostRuntimeIdentifier Condition="'$(AppHostRuntimeIdentifier)' == ''">@(_SelectedFrameworkReferenceManifestAppHost->'%(RuntimeIdentifier)')</AppHostRuntimeIdentifier>
-    </PropertyGroup>
-    <PropertyGroup>
-      <PackageConflictPreferredPackages>@(_PreparedPreferredPackage)</PackageConflictPreferredPackages>
-    </PropertyGroup>
-  </Target>
 
   <!--
     ============================================================

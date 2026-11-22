@@ -206,27 +206,6 @@ internal static class ActionExecution
             throw new InvalidDataException(HostResources.Format("MissingDeclarations", taskType.FullName));
         }
 
-        foreach (CustomAttributeData attribute in taskType.GetCustomAttributesData())
-        {
-            if (attribute.AttributeType.FullName == typeof(MSBuildDeclaredIORequiresUnsetAttribute).FullName)
-            {
-                if (attribute.ConstructorArguments is not [{ Value: string parameterName }])
-                {
-                    throw new InvalidDataException(HostResources.Format("InvalidContract", taskType.FullName));
-                }
-
-                if (!parameters.TryGetValue(parameterName, out object? value))
-                {
-                    continue;
-                }
-
-                if (value is not string { Length: 0 } && value is not Array { Length: 0 })
-                {
-                    throw new InvalidDataException(HostResources.Format("ParameterMustBeUnset", parameterName));
-                }
-            }
-        }
-
         if (outputs.Length == 0)
         {
             throw new NotSupportedException(HostResources.Format("PersistentOutputRequired", taskType.FullName));

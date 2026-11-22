@@ -35,7 +35,6 @@ namespace Microsoft.Build.UnitTests.BackEnd
     }
 
     [MSBuildDeclaredIOTask]
-    [MSBuildDeclaredIORequiresUnset("LegacyDirectory")]
     public class DeclaredIOTestTask : Task
     {
         public override bool Execute() => true;
@@ -120,8 +119,6 @@ namespace Microsoft.Build.UnitTests.BackEnd
             loadedType.ShouldNotBeNull();
             loadedType.LoadedViaMetadataLoadContext.ShouldBeTrue();
             loadedType.HasMSBuildDeclaredIOTaskAttribute.ShouldBeTrue();
-            loadedType.HasValidMSBuildDeclaredIOAttributes.ShouldBeTrue();
-            loadedType.DeclaredIORequiredUnsetParameters.ShouldBe(["LegacyDirectory"]);
         }
 
         [Fact]

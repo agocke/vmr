@@ -22,23 +22,11 @@ Copyright (c) .NET Foundation. All rights reserved.
   <UsingTask TaskName="Microsoft.DotNet.ApiCompat.Task.ValidatePackageTask" AssemblyFile="$(DotNetApiCompatTaskAssembly)" Runtime="NET" Architecture="*" />
   <UsingTask TaskName="Microsoft.DotNet.ApiCompat.Task.FormatApiCompatInputs" AssemblyFile="$(DotNetApiCompatTaskAssembly)" />
   <UsingTask TaskName="Microsoft.DotNet.ApiCompat.Task.FormatApiCompatReferenceFiles" AssemblyFile="$(DotNetApiCompatTaskAssembly)" />
-  <UsingTask TaskName="Microsoft.DotNet.ApiCompat.Task.PrepareApiCompatInputs" AssemblyFile="$(DotNetApiCompatTaskAssembly)" />
 
-  <PropertyGroup>
-    <_ApiCompatInputsPath Condition="'$(_ApiCompatDirectInputs)' != 'true'">$(MSBuildProjectExtensionsPath)apicompatinputs/$(_GraphInputsConfiguration)$(MSBuildProjectFile).g.props</_ApiCompatInputsPath>
-  </PropertyGroup>
   <Import Project="$(_ApiCompatInputsPath)" Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(ApiCompatValidateAssemblies)' == 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(_ApiCompatInputsImported)' != 'true'" />
   <PropertyGroup Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(ApiCompatValidateAssemblies)' == 'true' and '$(IsCrossTargetingBuild)' != 'true'">
     <_ApiCompatInputsImported>true</_ApiCompatInputsImported>
   </PropertyGroup>
-
-  <Target Name="_CaptureApiCompatInputs"
-          AfterTargets="_GenerateFrameworkReferenceFetchManifest"
-          Condition="'$(_ApiCompatDirectInputs)' != 'true' and '$(MSBuildRestoreGraphInputs)' == 'true' and '$(MSBuildHardenedGraph)' != 'true' and '$(ApiCompatValidateAssemblies)' == 'true' and '$(IsCrossTargetingBuild)' != 'true'">
-    <Microsoft.DotNet.ApiCompat.Task.PrepareApiCompatInputs
-      DefaultSuppressionFile="$(MSBuildProjectDirectory)/CompatibilitySuppressions.xml"
-      OutputFile="$(_ApiCompatInputsPath)" />
-  </Target>
 
   <Target Name="CollectApiCompatInputs">
     <PropertyGroup Condition="'$(RoslynAssembliesPath)' == ''">

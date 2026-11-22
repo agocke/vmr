@@ -10,14 +10,6 @@ namespace Microsoft.NET.Build.Tasks;
 
 internal static class PlatformSDKInputs
 {
-    public static IEnumerable<XElement> LegacyProperties(string identifier, string version, string displayName)
-    {
-        yield return new XElement("_FrameworkReferencePlatformSDKFactsVersion", "1");
-        yield return new XElement("_FrameworkReferenceManifestTargetPlatformIdentifier", ProjectCollection.Escape(identifier));
-        yield return new XElement("_FrameworkReferenceManifestTargetPlatformVersion", ProjectCollection.Escape(version));
-        yield return new XElement("_FrameworkReferenceManifestTargetPlatformDisplayName", ProjectCollection.Escape(displayName));
-    }
-
     public static IEnumerable<XElement> Capture(string[]? diskRoots = null, string? registryRoot = null)
     {
         IList<TargetPlatformSDK> sdks = ToolLocationHelper.GetTargetPlatformSdks(diskRoots, registryRoot);
