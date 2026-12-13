@@ -22,13 +22,14 @@ internal static class Program
                 return 0;
             }
 
-            if (args is not ["--invocation", _])
+            if (args is not (["--invocation", _] or ["--invocation", _, "--direct-publication"]))
             {
                 Console.Error.WriteLine(HostResources.Format("Usage"));
                 return 1;
             }
 
             TaskInvocation invocation = TaskInvocation.Read(path);
+            invocation.DirectPublication = args.Length == 3;
             ActionExecution.Prepare(invocation);
             string directory = Path.GetDirectoryName(invocation.TaskAssembly)!;
             if (!string.Equals(Path.GetFileName(invocation.TaskAssembly), "Microsoft.Build.Tasks.Core.dll", StringComparison.Ordinal) ||

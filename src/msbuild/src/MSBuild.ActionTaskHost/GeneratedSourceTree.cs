@@ -116,7 +116,7 @@ internal sealed class GeneratedSourceTree
         WriteAtomic(environment is null ? Dyndep : environment.GetOutputPath(Dyndep).Value, Encoding.UTF8.GetBytes(text.ToString()));
     }
 
-    internal void Materialize()
+    internal void Materialize(bool direct = false)
     {
         RejectLinks(Root);
         RejectLinks(Receipt);
@@ -195,12 +195,16 @@ internal sealed class GeneratedSourceTree
             Require(!Directory.Exists(path), path);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             using Stream source = entries[name].Open();
-            WriteAtomic(path, source);
+            Write(path, source, direct);
         }
 
         using FileStream archiveStream = File.OpenRead(Archive);
         TreeReceipt receipt = new(1, Root, Archive, Convert.ToHexString(SHA256.HashData(archiveStream)), files);
-        WriteAtomic(Receipt, JsonSerializer.SerializeToUtf8Bytes(receipt, TaskInvocation.JsonOptions));
+        using (MemoryStream receiptStream = new(JsonSerializer.SerializeToUtf8Bytes(receipt, TaskInvocation.JsonOptions), writable: false))
+        {
+            Write(Receipt, receiptStream, direct);
+        }
+
         Directory.SetLastWriteTimeUtc(Root, DateTime.UtcNow);
 
         void AllowParents(string file)
@@ -373,12 +377,19 @@ internal sealed class GeneratedSourceTree
     private static void WriteAtomic(string path, byte[] bytes)
     {
         using MemoryStream stream = new(bytes, writable: false);
-        WriteAtomic(path, stream);
+        Write(path, stream, direct: false);
     }
 
-    private static void WriteAtomic(string path, Stream source)
+    private static void Write(string path, Stream source, bool direct)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if (direct)
+        {
+            using FileStream output = new(path, FileMode.Create, FileAccess.Write);
+            source.CopyTo(output);
+            return;
+        }
+
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         bool created = false;
         try

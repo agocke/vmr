@@ -5,6 +5,8 @@
     <GenBuildTestHost Condition="'$(GenBuildTestHost)' == ''">$(DOTNET_HOST_PATH)</GenBuildTestHost>
     <_TestDirectory>$(MSBuildThisFileDirectory)../../artifacts/obj/genbuild-smoke/$([System.Guid]::NewGuid())/with spaces/</_TestDirectory>
     <_App>&quot;$(GenBuildTestHost)&quot; &quot;$(GenBuildApp)&quot;</_App>
+    <!-- The interposing sandbox works whether or not the BuildXL package deploys its eBPF runner. -->
+    <GenBuildBxlArguments Condition="'$(GenBuildBxlArguments)' == ''">/server- /enableLinuxEBPFSandbox- /logOutput:FullOutputOnError</GenBuildBxlArguments>
     <_AppDirectory>$([System.IO.Path]::GetDirectoryName('$(GenBuildApp)'))</_AppDirectory>
   </PropertyGroup>
   <Target Name="TestRuntimeAnalyzerPackages">
@@ -107,14 +109,35 @@
           DestinationFiles="$(_RestoreRequestsRoot)ToolRoot.proj;$(_RestoreRequestsRoot)ToolChild.proj" />
     <Exec Command="$(_App) restore &quot;$(_RestoreRequestsRoot)ToolRoot.proj&quot; -p:TargetFramework=net11.0 -p:Configuration=Debug -p:RuntimeRoot=&quot;$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '../../src/runtime'))&quot; -bl:&quot;$(_RestoreRequestsRoot)runtime-tools.binlog&quot;" />
   </Target>
-  <Target Name="Test">
+  <Target Name="TestGraphBackends">
+    <Error Condition="!Exists('$(GenBuildApp)') or !Exists('$(GenBuildTestHost)')" Text="Build genbuild.proj first and set GenBuildTestHost to an external dotnet runtime." />
+    <MakeDir Directories="$(_TestDirectory)" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)Action.proj" DestinationFolder="$(_TestDirectory)" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)Action.proj&quot; -bl:&quot;$(_TestDirectory)graph-{}.binlog&quot;" />
+    <Error Condition="Exists('$(_TestDirectory)action.txt')" Text="Graph construction must not execute actions." />
+    <Error Condition="!Exists('$(_TestDirectory)obj/genbuild/config.dsc') or Exists('$(_TestDirectory)obj/genbuild/build.ninja')" Text="Graph construction did not emit only the default BuildXL configuration." />
+    <Exec WorkingDirectory="$(_TestDirectory)" Command="bxl /c:obj/genbuild/config.dsc $(GenBuildBxlArguments)" />
+    <ReadLinesFromFile File="$(_TestDirectory)action.txt">
+      <Output TaskParameter="Lines" ItemName="_ActionContents" />
+    </ReadLinesFromFile>
+    <Error Condition="'@(_ActionContents)' != 'executed outside MSBuild'" Text="BuildXL did not run the independent action host with the expected contents." />
+    <Delete Files="$(_TestDirectory)action.txt" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)Action.proj&quot; --backend ninja" />
+    <Error Condition="!Exists('$(_TestDirectory)obj/genbuild/build.ninja') or Exists('$(_TestDirectory)action.txt')" Text="Graph construction did not emit the Ninja file without executing actions." />
+    <Exec WorkingDirectory="$(_TestDirectory)" Command="ninja -f obj/genbuild/build.ninja" />
+    <ReadLinesFromFile File="$(_TestDirectory)action.txt">
+      <Output TaskParameter="Lines" ItemName="_NinjaActionContents" />
+    </ReadLinesFromFile>
+    <Error Condition="'@(_NinjaActionContents)' != 'executed outside MSBuild'" Text="Ninja did not run the independent action host with the expected contents." />
+  </Target>
+  <Target Name="Test" DependsOnTargets="TestGraphBackends">
     <Error Condition="!Exists('$(GenBuildApp)') or !Exists('$(GenBuildTestHost)')" Text="Build genbuild.proj first and set GenBuildTestHost to an external dotnet runtime." />
     <Error Condition="Exists('$(_AppDirectory)/shared') or Exists('$(_AppDirectory)/host') or Exists('$(_AppDirectory)/sdk')" Text="The app must not bundle a runtime or an SDK installation." />
     <MakeDir Directories="$(_TestDirectory)" />
     <WriteLinesToFile File="$(_TestDirectory)Directory.Build.props" Lines="&lt;Project /&gt;" Overwrite="true" />
     <WriteLinesToFile File="$(_TestDirectory)Directory.Build.targets" Lines="&lt;Project /&gt;" Overwrite="true" />
     <WriteLinesToFile File="$(_TestDirectory)Directory.Packages.props" Lines="&lt;Project /&gt;" Overwrite="true" />
-    <Copy SourceFiles="$(MSBuildThisFileDirectory)Action.proj;$(MSBuildThisFileDirectory)ProjectStyle.proj;$(MSBuildThisFileDirectory)ExecutableReferences.proj;$(MSBuildThisFileDirectory)WinMDReferences.proj;$(MSBuildThisFileDirectory)HelloWorld.csproj;$(MSBuildThisFileDirectory)HelloWorld.cs" DestinationFolder="$(_TestDirectory)" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)ProjectStyle.proj;$(MSBuildThisFileDirectory)ExecutableReferences.proj;$(MSBuildThisFileDirectory)WinMDReferences.proj;$(MSBuildThisFileDirectory)HelloWorld.csproj;$(MSBuildThisFileDirectory)HelloWorld.cs" DestinationFolder="$(_TestDirectory)" />
     <Exec Command="$(_App) --help" />
     <Exec Command="$(_App) invalid" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_InvalidExitCode" />
@@ -154,14 +177,6 @@
       <Output TaskParameter="ExitCode" PropertyName="_MissingExitCode" />
     </Exec>
     <Error Condition="'$(_MissingExitCode)' == '0'" Text="The app must propagate MSBuild failure." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)Action.proj&quot; -bl:&quot;$(_TestDirectory)graph-{}.binlog&quot;" />
-    <Error Condition="Exists('$(_TestDirectory)action.txt')" Text="Graph construction must not execute actions." />
-    <Error Condition="!Exists('$(_TestDirectory)obj/genbuild/build.ninja')" Text="Graph construction did not emit the default Ninja file." />
-    <Exec WorkingDirectory="$(_TestDirectory)" Command="ninja -f obj/genbuild/build.ninja" />
-    <ReadLinesFromFile File="$(_TestDirectory)action.txt">
-      <Output TaskParameter="Lines" ItemName="_ActionContents" />
-    </ReadLinesFromFile>
-    <Error Condition="'@(_ActionContents)' != 'executed outside MSBuild'" Text="The independent action host did not produce the expected contents." />
     <CallTarget Targets="TestProjectStyles" />
     <CallTarget Targets="TestExecutableReferences" />
     <CallTarget Targets="TestWinMDReferences" />
@@ -2185,7 +2200,7 @@
     <MakeDir Directories="$(_TestDirectory)reference-paths/stale/out/nested" />
     <WriteLinesToFile File="$(_TestDirectory)reference-paths/stale/out/nested/implementation.dll" Lines="old assembly" Overwrite="true" />
     <WriteLinesToFile File="$(_TestDirectory)reference-paths/stale/out/nested/implementation.pdb" Lines="old symbols" Overwrite="true" />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)reference-paths/%(_ReferencePathCase.Identity)/ReferencePaths.proj&quot; -p:Case=%(_ReferencePathCase.Identity)"
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)reference-paths/%(_ReferencePathCase.Identity)/ReferencePaths.proj&quot; --backend ninja -p:Case=%(_ReferencePathCase.Identity)"
           Condition="'%(_ReferencePathCase.Code)' == ''" />
     <Error Condition="Exists('$(_TestDirectory)reference-paths/normal/generated') or Exists('$(_TestDirectory)reference-paths/normal/out') or Exists('$(_TestDirectory)reference-paths/raw-filename/generated') or Exists('$(_TestDirectory)reference-paths/raw-filename/out')"
            Text="Explicit reference resolution and copy-local construction must not read generated assemblies or publish files." />
@@ -2204,7 +2219,7 @@
            Text="Copy-local must use the explicit implementation and symbols, honor destination metadata and replace stale bytes." />
     <Error Condition="Exists('$(_TestDirectory)reference-paths/private-false/out') or Exists('$(_TestDirectory)reference-paths/common-output/out') or Exists('$(_TestDirectory)reference-paths/normal/out/nested/api.dll')"
            Text="Private=false and common-output opt-outs must be honored; compile reference assemblies are not runtime copies." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)reference-paths/%(_ReferencePathNegative.Identity)/ReferencePaths.proj&quot; -p:Case=%(_ReferencePathNegative.Identity) -flp:&quot;LogFile=$(_TestDirectory)reference-paths/%(_ReferencePathNegative.Identity)/rejected.log;Verbosity=quiet&quot;"
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)reference-paths/%(_ReferencePathNegative.Identity)/ReferencePaths.proj&quot; --backend ninja -p:Case=%(_ReferencePathNegative.Identity) -flp:&quot;LogFile=$(_TestDirectory)reference-paths/%(_ReferencePathNegative.Identity)/rejected.log;Verbosity=quiet&quot;"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" ItemName="_ReferencePathRejectedExitCode" />
     </Exec>
@@ -2279,7 +2294,7 @@
     <Error Condition="'@(_ResourceMetadataTargets->Count())' != '2'" Text="Resource and signing tests must use the packaged targets." />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)ResourceMetadata.proj" DestinationFolder="$(_ResourceMetadataRoot)" />
     <WriteLinesToFile File="$(_ResourceMetadataRoot)ResourceMetadata.targets" Lines="&lt;Project&gt;;@(_ResourceMetadataTargets);&lt;/Project&gt;" Overwrite="true" />
-    <Exec Command="$(_App) build &quot;$(_ResourceMetadataRoot)ResourceMetadata.proj&quot; -p:ResultFile=graph.txt -bl:&quot;$(_ResourceMetadataRoot)build.binlog&quot;" />
+    <Exec Command="$(_App) build &quot;$(_ResourceMetadataRoot)ResourceMetadata.proj&quot; --backend ninja -p:ResultFile=graph.txt -bl:&quot;$(_ResourceMetadataRoot)build.binlog&quot;" />
     <Error Condition="Exists('$(_ResourceMetadataRoot)missing') or Exists('$(_ResourceMetadataRoot)graph.txt')"
            Text="Resource naming and key selection must not require resource/source/key files or execute actions during construction." />
     <Exec WorkingDirectory="$(_ResourceMetadataRoot)" Command="ninja -f obj/genbuild/build.ninja" />
@@ -2904,7 +2919,7 @@
     <ReadLinesFromFile File="$(_TestDirectory)cleanup/stale/obj/ledger.txt">
       <Output TaskParameter="Lines" PropertyName="_CleanupPriorLedger" />
     </ReadLinesFromFile>
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)cleanup/%(_CleanupExecution.Identity)/Cleanup.proj&quot;" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)cleanup/%(_CleanupExecution.Identity)/Cleanup.proj&quot; --backend ninja" />
     <Error Condition="Exists('$(_TestDirectory)cleanup/%(_CleanupExecution.Identity)/out/current.txt') or Exists('$(_TestDirectory)cleanup/%(_CleanupExecution.Identity)/obj/intermediate.txt')"
            Text="Cleanup-free graph construction must not execute product actions." />
     <Error Condition="$([System.IO.File]::ReadAllText('$(_TestDirectory)cleanup/%(_CleanupExecution.Identity)/obj/genbuild/build.ninja').Contains('ledger.txt'))"
@@ -2970,7 +2985,7 @@
     <WriteLinesToFile File="$(_TestDirectory)copies/stale/project/out/ref/renamed.dll" Lines="stale ref" Overwrite="true" />
     <WriteLinesToFile File="$(_TestDirectory)copies/stale/project/out/Hello.pdb" Lines="stale PDB" Overwrite="true" />
     <WriteLinesToFile File="$(_TestDirectory)copies/stale/project/out/docs/Renamed.xml" Lines="stale documentation" Overwrite="true" />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)copies/%(_CopyCase.Identity)/project/CopyOutputs.proj&quot; -p:TestCase=%(_CopyCase.Mode)"
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)copies/%(_CopyCase.Identity)/project/CopyOutputs.proj&quot; --backend ninja -p:TestCase=%(_CopyCase.Mode)"
           Condition="'%(_CopyCase.Identity)' != 'ordinary' and '%(_CopyCase.Identity)' != 'hardlink' and '%(_CopyCase.Identity)' != 'symlink' and '%(_CopyCase.Identity)' != 'read-only' and '%(_CopyCase.Identity)' != 'link-error' and '%(_CopyCase.Identity)' != 'self-copy' and '%(_CopyCase.Identity)' != 'docs-only-hardlink'" />
     <Error Condition="Exists('$(_TestDirectory)copies/short/project/obj/Hello.dll') or Exists('$(_TestDirectory)copies/short/project/obj/Hello.xml') or Exists('$(_TestDirectory)copies/short/project/out/docs/Renamed.xml') or Exists('$(_TestDirectory)copies/doc-override/project/obj/doc-override/Hello.xml') or Exists('$(_TestDirectory)copies/short/project/out/Hello.dll') or Exists('$(_TestDirectory)copies/short/project/out/ref/renamed.dll') or Exists('$(_TestDirectory)copies/short/project/out/Hello.pdb')"
            Text="Build-output construction must not compile or copy any files." />
@@ -3014,7 +3029,7 @@
            Text="Ordinary marker behavior and the hardened obstructing marker directory must be retained." />
     <Error Condition="'%(_CopyExecution.Identity)' != 'stale' and Exists('$(_TestDirectory)copies/%(_CopyExecution.Identity)/project/obj/copy.marker')"
            Text="Hardened copy publication must not write timestamp/cache markers." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)copies/%(_CopyNegative.Identity)/project/CopyOutputs.proj&quot; -p:TestCase=%(_CopyNegative.Mode)"
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)copies/%(_CopyNegative.Identity)/project/CopyOutputs.proj&quot; --backend ninja -p:TestCase=%(_CopyNegative.Mode)"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" ItemName="_CopyRejectedExitCode" />
     </Exec>
@@ -3410,9 +3425,9 @@
                       Lines="{&quot;selectedDuringEvaluation&quot;:true}" Overwrite="true" />
     <WriteLinesToFile File="$(_TestDirectory)runtime-config/stale/project/out/RuntimeApp.runtimeconfig.json" Lines="old main" Overwrite="true" />
     <WriteLinesToFile File="$(_TestDirectory)runtime-config/stale/project/out/RuntimeApp.runtimeconfig.dev.json" Lines="old dev" Overwrite="true" />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)runtime-config/%(_RuntimeConfigCase.Identity)/project/RuntimeConfig.proj&quot; &quot;-p:TestCase=%(_RuntimeConfigCase.Mode)&quot;"
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)runtime-config/%(_RuntimeConfigCase.Identity)/project/RuntimeConfig.proj&quot; --backend ninja &quot;-p:TestCase=%(_RuntimeConfigCase.Mode)&quot;"
           Condition="'%(_RuntimeConfigCase.Identity)' != 'missing-template'" />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)runtime-config/missing-template/project/RuntimeConfig.proj&quot; -p:TestCase=missing-template"
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)runtime-config/missing-template/project/RuntimeConfig.proj&quot; --backend ninja -p:TestCase=missing-template"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_MissingRuntimeConfigTemplateExitCode" />
     </Exec>
@@ -3529,7 +3544,7 @@
     <GetFileHash Files="$(_TestDirectory)deps/stale/project/out/DepsApp.deps.json">
       <Output TaskParameter="Hash" PropertyName="_DepsStaleBefore" />
     </GetFileHash>
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)deps/%(_DepsCase.Identity)/project/Deps.proj&quot;" Condition="'%(_DepsCase.Identity)' != 'ordinary'" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)deps/%(_DepsCase.Identity)/project/Deps.proj&quot; --backend ninja" Condition="'%(_DepsCase.Identity)' != 'ordinary'" />
     <Error Condition="Exists('$(_TestDirectory)deps/%(_DepsExecution.Identity)/project/obj/Hello.dll')" Text="Deps graph construction must not execute its compiler producer." />
     <Error Condition="Exists('$(_TestDirectory)deps/short/project/out/DepsApp.deps.json') or Exists('$(_TestDirectory)deps/another longer checkout/project/out/DepsApp.deps.json')"
            Text="Deps graph construction must not write JSON." />
@@ -3599,7 +3614,7 @@
     <Exec Command="$(_App) restore &quot;$(_VbcRoot)%(_VbcCase.Identity)/project/Vbc.proj&quot;" />
     <Error Condition="Exists('$(_VbcRoot)%(_VbcCase.Identity)/project/obj/vbcinputs')"
            Text="Standalone VB acquisition must not publish empty compiler manifests." />
-    <Exec Command="$(_App) build &quot;$(_VbcRoot)%(_VbcExecution.Identity)/project/Vbc.proj&quot; -p:TestCase=&quot;%(_VbcExecution.Identity)&quot;" />
+    <Exec Command="$(_App) build &quot;$(_VbcRoot)%(_VbcExecution.Identity)/project/Vbc.proj&quot; --backend ninja -p:TestCase=&quot;%(_VbcExecution.Identity)&quot;" />
     <Error Condition="Exists('$(_VbcRoot)%(_VbcExecution.Identity)/project/obj/Generated.vb') or Exists('$(_VbcRoot)%(_VbcExecution.Identity)/project/obj/Hello.dll') or Exists('$(_VbcRoot)%(_VbcExecution.Identity)/project/obj/sub/Strings.resx')"
            Text="VB construction must not execute source/resource producers or the compiler." />
     <Exec WorkingDirectory="$(_VbcRoot)%(_VbcExecution.Identity)/project" Command="ninja -f obj/genbuild/build.ninja" />
@@ -3633,13 +3648,13 @@
       <Output TaskParameter="ConsoleOutput" ItemName="_VbcNoWork" />
     </Exec>
     <Error Condition="!@(_VbcNoWork->AnyHaveMetadataValue('Identity', 'ninja: no work to do.'))" Text="Unchanged VB actions must have no Ninja work." />
-    <Exec Command="$(_App) build &quot;$(_VbcRoot)compiler-error/project/Vbc.proj&quot; -p:TestCase=compiler-error" />
+    <Exec Command="$(_App) build &quot;$(_VbcRoot)compiler-error/project/Vbc.proj&quot; --backend ninja -p:TestCase=compiler-error" />
     <Exec WorkingDirectory="$(_VbcRoot)compiler-error/project" Command="ninja -f obj/genbuild/build.ninja" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_VbcCompilerErrorExit" />
     </Exec>
     <Error Condition="'$(_VbcCompilerErrorExit)' == '0' or Exists('$(_VbcRoot)compiler-error/project/obj/Hello.dll')"
            Text="VB compiler failures must propagate from the independent executor without producing an assembly." />
-    <Exec Command="$(_App) build &quot;$(_VbcRoot)%(_VbcInvalid.Identity)/project/Vbc.proj&quot; -p:TestCase=%(_VbcInvalid.Identity) %(_VbcInvalid.Arguments)"
+    <Exec Command="$(_App) build &quot;$(_VbcRoot)%(_VbcInvalid.Identity)/project/Vbc.proj&quot; --backend ninja -p:TestCase=%(_VbcInvalid.Identity) %(_VbcInvalid.Arguments)"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" ItemName="_VbcInvalidExit" />
     </Exec>
@@ -3662,7 +3677,7 @@
       <Output TaskParameter="Items" ItemName="_SandboxedBaselineHash" />
     </GetFileHash>
     <Exec WorkingDirectory="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)" Command="ninja -f obj/genbuild/build.ninja -t clean" />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)%(_SandboxedCompiler.Identity)&quot; -p:TestCase=%(_SandboxedCompiler.Case)" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)%(_SandboxedCompiler.Identity)&quot; --backend ninja -p:TestCase=%(_SandboxedCompiler.Case)" />
     <Error Condition="Exists('$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.dll')"
            Text="Staged compiler graph construction must not produce an assembly." />
     <Exec WorkingDirectory="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)" Command="ninja -f obj/genbuild/build.ninja -j4" />
@@ -3680,7 +3695,7 @@
     </Exec>
     <Error Condition="!@(_SandboxedNoWork->AnyHaveMetadataValue('Identity', 'ninja: no work to do.'))"
            Text="Unchanged staged compiler actions must have no Ninja work." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/short/project/Csc.proj&quot; -p:TestCase=compiler-error" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/short/project/Csc.proj&quot; --backend ninja -p:TestCase=compiler-error" />
     <Exec WorkingDirectory="$(_TestDirectory)csc/short/project" Command="ninja -f obj/genbuild/build.ninja"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_SandboxedFailureExitCode" />
@@ -3750,7 +3765,7 @@
       <_CscSkipOrdinaryTimeBefore>$([System.IO.File]::GetLastWriteTimeUtc('$(_CscSkipOrdinaryMarker)').Ticks)</_CscSkipOrdinaryTimeBefore>
       <_CscEnabledMarkerTimeBefore>$([System.IO.File]::GetLastWriteTimeUtc('$(_CscEnabledMarker)').Ticks)</_CscEnabledMarkerTimeBefore>
     </PropertyGroup>
-    <Exec Command="$(_App) build &quot;$(_CscSkipRoot)Csc.proj&quot; -p:TestCase=skip-analyzers" />
+    <Exec Command="$(_App) build &quot;$(_CscSkipRoot)Csc.proj&quot; --backend ninja -p:TestCase=skip-analyzers" />
     <GetFileHash Files="$(_CscSkipMarker)">
       <Output TaskParameter="Hash" PropertyName="_CscSkipMarkerHashAfter" />
     </GetFileHash>
@@ -3779,7 +3794,7 @@
     </PropertyGroup>
     <Error Condition="'$(_CscSkipMarkerContents)' != ''"
            Text="Independent marker execution must recreate a missing marker with empty contents." />
-    <Exec Command="$(_App) build &quot;$(_CscSkipFailureRoot)Csc.proj&quot; -p:TestCase=skip-analyzers-compiler-error" />
+    <Exec Command="$(_App) build &quot;$(_CscSkipFailureRoot)Csc.proj&quot; --backend ninja -p:TestCase=skip-analyzers-compiler-error" />
     <Exec WorkingDirectory="$(_CscSkipFailureRoot)" Command="ninja -f obj/genbuild/build.ninja &quot;$([System.IO.Path]::GetFullPath('$(_CscSkipFailureMarker)'))&quot;"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_CscSkipFailureExit" />
@@ -3806,7 +3821,7 @@
                       '$(_CscSkipOrdinaryHashBefore)' != '$(_CscSkipOrdinaryHashAfter)' or
                       '$(_CscSkipOrdinaryTimeBefore)' == '$(_CscSkipOrdinaryTimeAfter)'"
            Text="Ordinary skipped-analyzer builds must retain Touch's timestamp update and preserve marker contents." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/%(_CscRelocation.Identity)/project/Csc.proj&quot;" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/%(_CscRelocation.Identity)/project/Csc.proj&quot; --backend ninja" />
     <Error Condition="Exists('$(_TestDirectory)csc/%(_CscRelocation.Identity)/project/obj/Generated.cs') or Exists('$(_TestDirectory)csc/%(_CscRelocation.Identity)/project/obj/Hello.dll')"
            Text="Compiler preparation must not write generated sources or compilation outputs." />
     <Exec WorkingDirectory="$(_TestDirectory)csc/%(_CscRelocation.Identity)/project" Command="ninja -f obj/genbuild/build.ninja" />
@@ -3835,7 +3850,7 @@
     <PropertyGroup>
       <_CscGeneratedRoot>$(_TestDirectory)csc/generated-directory/project/</_CscGeneratedRoot>
     </PropertyGroup>
-    <Exec Command="$(_App) build &quot;$(_CscGeneratedRoot)Csc.proj&quot; -p:TestCase=generated-directory" />
+    <Exec Command="$(_App) build &quot;$(_CscGeneratedRoot)Csc.proj&quot; --backend ninja -p:TestCase=generated-directory" />
     <Error Condition="Exists('$(_CscGeneratedRoot)generated') or Exists('$(_CscGeneratedRoot)generated.tree.zip') or
                       Exists('$(_CscGeneratedRoot)obj/Hello.dll')"
            Text="Generated-directory construction must schedule the compiler and owned tree without producing either." />
@@ -3852,7 +3867,7 @@
     </Exec>
     <Error Condition="'@(_CscGeneratedProgramOutput)' != '/_/project/Program.cs;True;generated before compilation'"
            Text="Generated-directory compilation must preserve mapped source paths, generated Regex behavior and producer inputs." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/signed/project/Csc.proj&quot; -p:TestCase=signed" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/signed/project/Csc.proj&quot; --backend ninja -p:TestCase=signed" />
     <Error Condition="Exists('$(_TestDirectory)csc/signed/project/obj/public.snk') or Exists('$(_TestDirectory)csc/signed/project/obj/Hello.dll')"
            Text="Signing-key selection must accept a future key producer without opening it or executing the compiler." />
     <Exec WorkingDirectory="$(_TestDirectory)csc/signed/project" Command="ninja -f obj/genbuild/build.ninja" />
@@ -3861,7 +3876,7 @@
     </GetAssemblyIdentity>
     <Error Condition="'@(_CscSignedIdentity->'%(PublicKeyToken)')' != 'B03F5F7F11D50A3A'"
            Text="The compiler must consume the produced public key and emit the expected signed assembly identity." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/resource-graph/project/Csc.proj&quot; -p:TestCase=resource-graph" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/resource-graph/project/Csc.proj&quot; --backend ninja -p:TestCase=resource-graph" />
     <Error Condition="Exists('$(_TestDirectory)csc/resource-graph/project/obj/Strings.resx') or
                       Exists('$(_TestDirectory)csc/resource-graph/project/obj/ResourceRoot.Strings.resources') or
                       Exists('$(_TestDirectory)csc/resource-graph/project/obj/Hello.dll')"
@@ -3873,7 +3888,7 @@
     </Exec>
     <Error Condition="'@(_CscResourceProgramOutput)' != '/_/project/Program.cs;True;generated before compilation;[ inline &amp; generated ]'"
            Text="Independent resource and compiler actions must embed and retrieve the produced resource value." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/resource-accessors/project/Csc.proj&quot; -p:TestCase=resource-accessors" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/resource-accessors/project/Csc.proj&quot; --backend ninja -p:TestCase=resource-accessors" />
     <Error Condition="Exists('$(_TestDirectory)csc/resource-accessors/project/obj/Strings.resx') or
                       Exists('$(_TestDirectory)csc/resource-accessors/project/obj/generated source/accessors.cs') or
                       Exists('$(_TestDirectory)csc/resource-accessors/project/obj/Hello.dll')"
@@ -3891,7 +3906,7 @@
     </GetFileHash>
     <Error Condition="'@(_CscAccessorSourceHash->'%(FileHash)'->Distinct()->Count())' != '1'"
            Text="Captured Arcade source generation must preserve ordinary generated source bytes and options." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/resource-accessors-language/project/Csc.proj&quot; -p:TestCase=resource-accessors-language -p:Language=unsupported -flp:&quot;LogFile=$(_TestDirectory)csc/resource-accessors-language.log;Verbosity=quiet&quot;"
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/resource-accessors-language/project/Csc.proj&quot; --backend ninja -p:TestCase=resource-accessors-language -p:Language=unsupported -flp:&quot;LogFile=$(_TestDirectory)csc/resource-accessors-language.log;Verbosity=quiet&quot;"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_CscAccessorLanguageExit" />
     </Exec>
@@ -3916,7 +3931,7 @@
     <Error Condition="'@(_CscResourceGraphHash->'%(FileHash)')' != '@(_CscResourceOrdinaryHash->'%(FileHash)')' or
                       Exists('$(_TestDirectory)csc/resource-graph/project/obj/Csc.proj.GenerateResource.cache')"
            Text="Main and culture resources must match ordinary bytes without using an incremental state cache." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/resource-preserialized/project/Csc.proj&quot; -p:TestCase=resource-preserialized" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/resource-preserialized/project/Csc.proj&quot; --backend ninja -p:TestCase=resource-preserialized" />
     <Error Condition="Exists('$(_TestDirectory)csc/resource-preserialized/project/obj/Strings.resx') or
                       Exists('$(_TestDirectory)csc/resource-preserialized/project/obj/Hello.dll')"
            Text="Preserialized string resource construction must not execute producers or compilation." />
@@ -3926,7 +3941,7 @@
     </GetFileHash>
     <Error Condition="'@(_CscResourcePreserializedHash->'%(FileHash)')' != '@(_CscResourceOrdinaryHash->'%(FileHash)')'"
            Text="Preserialized string resources must retain ordinary main/culture bytes and compile successfully." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/resource-%(_CscResourceRejected.Identity)/project/Csc.proj&quot; -p:TestCase=resource-%(_CscResourceRejected.Identity) -flp:&quot;LogFile=$(_TestDirectory)csc/resource-%(_CscResourceRejected.Identity).log;Verbosity=quiet&quot;"
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/resource-%(_CscResourceRejected.Identity)/project/Csc.proj&quot; --backend ninja -p:TestCase=resource-%(_CscResourceRejected.Identity) -flp:&quot;LogFile=$(_TestDirectory)csc/resource-%(_CscResourceRejected.Identity).log;Verbosity=quiet&quot;"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" ItemName="_CscResourceRejectedExit" />
     </Exec>
@@ -3936,7 +3951,7 @@
                       Exists('$(_TestDirectory)csc/resource-%(_CscResourceRejected.Identity)/project/obj/genbuild/build.ninja.actions') or
                       Exists('$(_TestDirectory)csc/resource-%(_CscResourceRejected.Identity)/project/obj/Strings.resx')"
            Text="Unsupported resource compilation modes must fail explicitly before graph publication or action execution." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/resource-%(_CscResourcePayloadRejected.Identity)/project/Csc.proj&quot; -p:TestCase=resource-%(_CscResourcePayloadRejected.Identity)" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/resource-%(_CscResourcePayloadRejected.Identity)/project/Csc.proj&quot; --backend ninja -p:TestCase=resource-%(_CscResourcePayloadRejected.Identity)" />
     <Exec WorkingDirectory="$(_TestDirectory)csc/resource-%(_CscResourcePayloadRejected.Identity)/project" Command="ninja -f obj/genbuild/build.ninja"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" ItemName="_CscResourcePayloadExit" />
@@ -3945,20 +3960,20 @@
                       Exists('$(_TestDirectory)csc/resource-%(_CscResourcePayloadRejected.Identity)/project/obj/ResourceRoot.Strings.resources') or
                       Exists('$(_TestDirectory)csc/resource-%(_CscResourcePayloadRejected.Identity)/project/obj/Hello.dll')"
            Text="Linked or typed resource payloads must fail execution before creating resources or compiling an assembly." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/embedded/project/Csc.proj&quot; -p:DebugType=embedded" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/embedded/project/Csc.proj&quot; --backend ninja -p:DebugType=embedded" />
     <Exec WorkingDirectory="$(_TestDirectory)csc/embedded/project" Command="ninja -f obj/genbuild/build.ninja" />
     <Error Condition="Exists('$(_TestDirectory)csc/embedded/project/obj/Hello.pdb')" Text="Embedded debug information must not declare or emit a sidecar PDB." />
     <Exec Command="$(_App) restore &quot;$(_TestDirectory)csc/ordinary/project/Csc.proj&quot; -t:Build" />
     <Error Condition="!Exists('$(_TestDirectory)csc/ordinary/project/obj/Hello.dll') or !Exists('$(_TestDirectory)csc/ordinary/project/obj/Hello.pdb')"
            Text="Ordinary Csc must retain its existing execution path." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/%(_CscRejected.Identity)/project/Csc.proj&quot; -p:TestCase=%(_CscRejected.Identity) %(_CscRejected.Arguments)"
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/%(_CscRejected.Identity)/project/Csc.proj&quot; --backend ninja -p:TestCase=%(_CscRejected.Identity) %(_CscRejected.Arguments)"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" ItemName="_CscRejectedExitCode" />
     </Exec>
     <Error Condition="@(_CscRejectedExitCode->AnyHaveMetadataValue('Identity', '0'))" Text="Unsupported compiler modes must fail construction." />
     <Error Condition="Exists('$(_TestDirectory)csc/%(_CscRejected.Identity)/project/obj/genbuild/build.ninja') or Exists('$(_TestDirectory)csc/%(_CscRejected.Identity)/project/obj/genbuild/build.ninja.actions') or Exists('$(_TestDirectory)csc/%(_CscRejected.Identity)/project/obj/Generated.cs')"
            Text="Rejected compiler preparation must publish neither a graph nor generated files." />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/compiler-error/project/Csc.proj&quot; -p:TestCase=compiler-error" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/compiler-error/project/Csc.proj&quot; --backend ninja -p:TestCase=compiler-error" />
     <Exec WorkingDirectory="$(_TestDirectory)csc/compiler-error/project" Command="ninja -f obj/genbuild/build.ninja"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_CscCompilerFailure" />

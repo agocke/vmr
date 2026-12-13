@@ -1,8 +1,9 @@
 # genbuild
 
 Experimental MSBuild action-graph compiler. Restore prepares dependencies and
-captures discovery inputs; a separate hardened Build emits Ninja actions for
-independent task hosts. MSBuild does not execute those actions.
+captures discovery inputs; a separate hardened Build emits a BuildXL graph (or,
+optionally, Ninja) of independent task-host actions. MSBuild does not execute
+those actions.
 
 The output is a framework-dependent app, not an SDK distribution. It includes
 its own targets, tasks, compiler, and action host, but no .NET runtime.
@@ -108,13 +109,32 @@ From the VMR root:
 ```sh
 dotnet artifacts/bin/genbuild/Release/genbuild.dll restore path/Project.csproj -p:Configuration=Release -bl:{}
 dotnet artifacts/bin/genbuild/Release/genbuild.dll build path/Project.csproj -p:Configuration=Release -bl:{}
-ninja -C path -f obj/genbuild/build.ninja
+bxl /c:path/obj/genbuild/config.dsc
 ```
 
-Restore and Build must remain separate invocations. `build` generates
-`obj/genbuild/build.ninja` under the project's directory without running actions;
-Ninja executes them. Additional arguments are forwarded to MSBuild.
-Use `-p:MSBuildEmitActionGraph=/absolute/path/build.ninja` to change the graph path.
+Restore and Build must remain separate invocations. `build` generates a BuildXL
+graph, `obj/genbuild/config.dsc` plus `obj/genbuild/config.dsc.actions/`, under
+the project's directory without running actions; BuildXL executes them, keeping
+its objects, cache and logs in `obj/genbuild/Out`. If the installed BuildXL
+does not deploy its eBPF sandbox runner, add `/enableLinuxEBPFSandbox-` to use
+its interposing sandbox. Additional arguments are forwarded to MSBuild.
+
+`build <project> --backend ninja` instead generates `obj/genbuild/build.ninja`,
+executed with `ninja -C path -f obj/genbuild/build.ninja`. To choose another
+graph path, pass `-p:MSBuildEmitActionGraph=/absolute/path/<name>`; a `.dsc`
+extension selects BuildXL and any other extension selects Ninja.
+
+BuildXL monitors every action's file accesses and fails on undeclared reads or
+writes, with content-addressed incrementality: deleted outputs are restored from
+its cache. Ninja is timestamp based and has the generated `clean` target below.
+See the [graph contract](../src/msbuild/documentation/specs/proposed/hardened-static-graph.md#buildxl-graph).
+
+On the runtime managed-libraries Release/net11.0/linux-x64 profile, BuildXL
+executed all 5,321 actions from a cold cache. An implementation-only edit to
+`ImmutableStack.cs` reused 5,277 actions (99.17%). Reverting the edit hit the
+cache for all 5,321 actions and restored the original implementation DLL
+byte-for-byte, without regenerating the graph.
+
 Restore accepts an explicit `-m:N` for parallel acquisition. Assembly composes
 the source-built NuGet.Frameworks dependency into its packaged MSBuild manifest,
 so worker nodes can use framework property functions without a manual manifest
@@ -225,7 +245,11 @@ DeclaredIO markers; they are not execution-host actions and do not require the
 staging version. Staged `WriteLinesToFile` requires `Overwrite=true` and
 `FailIfNotIncremental=false`: an old output is not an implicit input. Path-shaped
 line contents remain unchanged. The host owns private cwd/temp, validates
-outputs before publication, and cleans staging on success and failure.
+outputs before publication, and cleans staging on success and failure. BuildXL
+supplies a private per-pip `TMPDIR` that the host uses for staging.
+Ninja publication replaces each output through a sibling temporary file;
+BuildXL, which removes declared outputs before running an action, passes
+`--direct-publication` so the host writes declared outputs in place.
 
 Compiler tools reuse this host context rather than nesting another sandbox.
 On the supported Linux execution platform, formatters emit typed argument
@@ -255,8 +279,10 @@ enforcement.
 
 The Linux app build also compiles `toolset/read-sandbox/genbuild-landlock`
 using `GenBuildCCompiler` (default `cc`). The experimental
-`genbuild build <project> --enforce-reads` option wraps every managed/native task
-command with this launcher. It requires explicit global construction inputs
+`genbuild build <project> --backend ninja --enforce-reads` option wraps every
+managed/native task command with this launcher. It applies only to Ninja graphs:
+BuildXL already reports undeclared reads and blocks undeclared writes, and it
+would block the launcher's staging writes. The launcher requires explicit global construction inputs
 `MSBuildActionSandboxReadFiles`, `MSBuildActionSandboxExecutableFiles` and,
 where enumeration is needed, `MSBuildActionSandboxReadDirectories`. These are
 absolute, semicolon-separated execution-image paths, not task-directory

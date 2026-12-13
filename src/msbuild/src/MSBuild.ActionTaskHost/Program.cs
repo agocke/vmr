@@ -16,7 +16,14 @@ internal static class Program
     {
         string? materializeRoot = null;
         bool cleanTrees = false;
+        bool directPublication = false;
         string invocationFile;
+        if (args is ["--invocation" or "--materialize-tree", .., "--direct-publication"])
+        {
+            directPublication = true;
+            args = args[..^1];
+        }
+
         if (args is ["--invocation", string file])
         {
             invocationFile = file;
@@ -60,6 +67,7 @@ internal static class Program
             }
 
             TaskInvocation invocation = TaskInvocation.Read(invocationFile);
+            invocation.DirectPublication = directPublication;
             return Execute(invocation, materializeRoot) ? 0 : 1;
         }
         catch (Exception ex) when (!ExceptionHandling.IsCriticalException(ex))
@@ -102,7 +110,7 @@ internal static class Program
                     throw new InvalidDataException(HostResources.Format("InvalidGeneratedTree", materializeRoot));
                 }
 
-                selected.Materialize();
+                selected.Materialize(invocation.DirectPublication);
                 return true;
             }
 

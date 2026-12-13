@@ -431,7 +431,8 @@ internal sealed class HardenedActionGraph
                     Require(false, $"conflicting outputs '{existing}' and '{output}'");
                 }
 
-                if (Conflicts(output, _destination) || Conflicts(output, _destination + ".actions"))
+                if (Conflicts(output, _destination) || Conflicts(output, _destination + ".actions") ||
+                    (IsBuildXL && Conflicts(output, BuildXLObjectDirectory)))
                 {
                     Require(false, $"task output '{output}' overlapping graph metadata");
                 }
@@ -502,14 +503,9 @@ internal sealed class HardenedActionGraph
         }
 
         string manifestDirectory = _destination + ".actions";
-        StringBuilder ninja = new("ninja_required_version = 1.10\n");
-        ninja.Append("msbuild_construction_host_os = ").Append(_hostOS).Append('\n');
-        ninja.Append("msbuild_construction_host_architecture = ").Append(_hostArchitecture.ToString().ToLowerInvariant()).Append('\n');
-        ninja.Append("msbuild_construction_host_runtime_identifier = ").Append(_hostRuntimeIdentifier).Append("\n\n");
-        List<string> allOutputs = [];
-        List<string> treeManifests = [];
         List<(string Path, byte[] Contents)> manifests = [];
         Dictionary<string, string[]> toolDirectories = new(FileUtilities.PathComparer);
+        PlannedAction[] planned = new PlannedAction[_actions.Count];
         for (int i = 0; i < _actions.Count; i++)
         {
             ActionInvocation action = _actions[i];
@@ -519,28 +515,7 @@ internal sealed class HardenedActionGraph
             manifests.Add((manifest, action.Contents));
             bool native = !producers.ContainsKey(action.Assembly) && action.Trees.Length == 0 &&
                 _nativeCatalog?.Supports(action.TaskType, action.Assembly, producers) == true;
-            string rule = "action_" + i.ToString(CultureInfo.InvariantCulture);
-            ninja.Append("rule ").Append(rule).Append("\n  command = ");
-            string policy = manifest + ".landlock";
-            if (_readSandbox is not null)
-            {
-                ninja.Append(Command(_readSandbox.Launcher)).Append(" --policy ")
-                    .Append(Command(policy)).Append(" -- ");
-            }
-            if (native)
-            {
-                ninja.Append(Command(_nativeHost));
-            }
-            else
-            {
-                ninja.Append(Command(_dotnet)).Append(' ').Append(Command(_host));
-            }
-            ninja.Append(" --invocation ").Append(Command(manifest)).Append('\n');
-            ninja.Append("build");
-            AppendPaths(ninja, action.Outputs);
-            ninja.Append(": ").Append(rule);
-            AppendPaths(ninja, action.ContentInputs(producers));
-            ninja.Append(" | ").Append(EscapePath(manifest));
+            List<string> inputs = [.. action.ContentInputs(producers)];
             HashSet<string> tools = new(FileUtilities.PathComparer);
             if (native)
             {
@@ -559,10 +534,11 @@ internal sealed class HardenedActionGraph
             }
             List<string> sortedTools = [.. tools];
             sortedTools.Sort(StringComparer.Ordinal);
+            string? policy = null;
             if (_readSandbox is not null)
             {
-                manifests.Add((policy, _readSandbox.Policy(action.ContentInputs(producers), sortedTools,
-                    manifest, native ? _nativeHost : _dotnet)));
+                policy = manifest + ".landlock";
+                manifests.Add((policy, _readSandbox.Policy(inputs, sortedTools, manifest, native ? _nativeHost : _dotnet)));
                 tools.Add(_readSandbox.Launcher);
                 foreach (string image in _readSandbox.ImageFiles)
                 {
@@ -573,21 +549,66 @@ internal sealed class HardenedActionGraph
                 sortedTools = [.. tools];
                 sortedTools.Sort(StringComparer.Ordinal);
             }
-            AppendPaths(ninja, sortedTools);
+
+            planned[i] = new(action, manifest, native, inputs, sortedTools, policy);
+        }
+
+        return IsBuildXL ? PrepareBuildXL(planned, producers, manifests) : PrepareNinja(planned, manifests);
+    }
+
+    private bool IsBuildXL => _destination.EndsWith(".dsc", StringComparison.OrdinalIgnoreCase);
+
+    // BuildXL's default object, cache and log layout beside its configuration file.
+    private string BuildXLObjectDirectory => Path.Combine(Path.GetDirectoryName(_destination)!, "Out");
+
+    private Publication PrepareNinja(PlannedAction[] planned, List<(string Path, byte[] Contents)> manifests)
+    {
+        StringBuilder ninja = new("ninja_required_version = 1.10\n");
+        ninja.Append("msbuild_construction_host_os = ").Append(_hostOS).Append('\n');
+        ninja.Append("msbuild_construction_host_architecture = ").Append(_hostArchitecture.ToString().ToLowerInvariant()).Append('\n');
+        ninja.Append("msbuild_construction_host_runtime_identifier = ").Append(_hostRuntimeIdentifier).Append("\n\n");
+        List<string> allOutputs = [];
+        List<string> treeManifests = [];
+        for (int i = 0; i < planned.Length; i++)
+        {
+            PlannedAction plan = planned[i];
+            ActionInvocation action = plan.Action;
+            string rule = "action_" + i.ToString(CultureInfo.InvariantCulture);
+            ninja.Append("rule ").Append(rule).Append("\n  command = ");
+            if (plan.Policy is not null)
+            {
+                ninja.Append(Command(_readSandbox!.Launcher)).Append(" --policy ")
+                    .Append(Command(plan.Policy)).Append(" -- ");
+            }
+            if (plan.Native)
+            {
+                ninja.Append(Command(_nativeHost));
+            }
+            else
+            {
+                ninja.Append(Command(_dotnet)).Append(' ').Append(Command(_host));
+            }
+            ninja.Append(" --invocation ").Append(Command(plan.Manifest)).Append('\n');
+            ninja.Append("build");
+            AppendPaths(ninja, action.Outputs);
+            ninja.Append(": ").Append(rule);
+            AppendPaths(ninja, plan.Inputs);
+            ninja.Append(" | ").Append(EscapePath(plan.Manifest));
+            AppendPaths(ninja, plan.Tools);
             ninja.Append("\n\n");
             foreach (TreeOutput tree in action.Trees)
             {
-                treeManifests.Add(manifest);
+                treeManifests.Add(plan.Manifest);
                 string treeRule = rule + "_tree";
                 ninja.Append("rule ").Append(treeRule).Append("\n  command = ")
                     .Append(Command(_dotnet)).Append(' ').Append(Command(_host))
-                    .Append(" --materialize-tree ").Append(Command(manifest)).Append(' ')
+                    .Append(" --materialize-tree ").Append(Command(plan.Manifest)).Append(' ')
                     .Append(Command(tree.Root)).Append("\n  restat = 1\nbuild");
                 AppendPaths(ninja, [tree.Receipt]);
                 ninja.Append(": ").Append(treeRule);
                 AppendPaths(ninja, [tree.Archive]);
                 ninja.Append(" |");
-                AppendPaths(ninja, [tree.Dyndep, manifest, .. sortedTools]);
+                AppendPaths(ninja, [tree.Dyndep, plan.Manifest, .. plan.Tools]);
                 ninja.Append("\n  dyndep = ").Append(EscapePath(tree.Dyndep)).Append("\n\n");
                 allOutputs.Add(tree.Receipt);
             }
@@ -596,7 +617,7 @@ internal sealed class HardenedActionGraph
 
         if (allOutputs.Count != 0)
         {
-            string cleanOutput = Path.Combine(manifestDirectory, "clean");
+            string cleanOutput = Path.Combine(_destination + ".actions", "clean");
             ninja.Append("rule msbuild_clean\n  command = ");
             if (treeManifests.Count != 0)
             {
@@ -621,19 +642,215 @@ internal sealed class HardenedActionGraph
             ninja.Append('\n');
         }
 
-        return new Publication(_destination, ninja.ToString(), manifests);
+        return new Publication(_destination, [(_destination, ninja.ToString())], manifests);
+    }
+
+    // Emits a BuildXL configuration and a DScript spec with one Transformer.execute pip per action.
+    // Actions are already topologically ordered, so consumers reference earlier producers' outputs.
+    private Publication PrepareBuildXL(PlannedAction[] planned, Dictionary<string, int> producers,
+        List<(string Path, byte[] Contents)> manifests)
+    {
+        // BuildXL monitors every action's file accesses and fails on undeclared reads, so the
+        // Landlock launcher, whose staging writes BuildXL would block, is not nested inside it.
+        Require(_readSandbox is null, "the Landlock read sandbox with a BuildXL (.dsc) graph; BuildXL monitors action file access itself");
+        string specPath = Path.Combine(_destination + ".actions", "graph.dsc");
+        StringBuilder spec = new("import {Cmd, Transformer} from \"Sdk.Transformers\";\n\n");
+        HashSet<string> outputDirectories = new(FileUtilities.PathComparer);
+        Dictionary<string, string> toolSets = new(StringComparer.Ordinal);
+        bool managed = false;
+        bool native = false;
+        foreach (PlannedAction plan in planned)
+        {
+            managed |= !plan.Native;
+            native |= plan.Native;
+        }
+
+        if (managed)
+        {
+            spec.Append("const runtime = Transformer.sealSourceDirectory(").Append(PathLiteral('d', DotNetRoot()))
+                .Append(", Transformer.SealSourceDirectoryOption.allDirectories);\n");
+            AppendTool(spec, "managedHost", _dotnet);
+        }
+
+        if (native)
+        {
+            AppendTool(spec, "nativeHost", _nativeHost);
+        }
+
+        spec.Append('\n');
+        for (int i = 0; i < planned.Length; i++)
+        {
+            PlannedAction plan = planned[i];
+            ActionInvocation action = plan.Action;
+            string toolSet = ToolSet(spec, plan.Tools, i, producers, toolSets);
+            List<string> arguments = plan.Native ? [] : [_host];
+            arguments.AddRange(["--invocation", plan.Manifest, "--direct-publication"]);
+            List<string> dependencies = [toolSet, PathLiteral('f', plan.Manifest)];
+            foreach (string input in plan.Inputs)
+            {
+                dependencies.Add(Reference(input, i, producers));
+            }
+
+            List<string> outputs = [];
+            foreach (string output in action.Outputs)
+            {
+                outputDirectories.Add(Path.GetDirectoryName(output)!);
+                outputs.Add(PathLiteral('p', output));
+            }
+
+            string name = "a" + i.ToString(CultureInfo.InvariantCulture);
+            AppendPip(spec, name, plan.Native ? "nativeHost" : "managedHost",
+                $"{TaskName(action.TaskType)} {action.Outputs[0]}", arguments, !plan.Native, dependencies, outputs);
+            for (int t = 0; t < action.Trees.Length; t++)
+            {
+                TreeOutput tree = action.Trees[t];
+                outputDirectories.Add(Path.GetDirectoryName(tree.Root)!);
+                outputDirectories.Add(Path.GetDirectoryName(tree.Receipt)!);
+                AppendPip(spec, name + "_tree" + t.ToString(CultureInfo.InvariantCulture), "managedHost",
+                    $"Materialize {tree.Root}",
+                    [_host, "--materialize-tree", plan.Manifest, tree.Root, "--direct-publication"], true,
+                    [toolSet, PathLiteral('f', plan.Manifest), $"{name}.getOutputFile({PathLiteral('p', tree.Archive)})"],
+                    [PathLiteral('p', tree.Receipt), $"{{directory: {PathLiteral('d', tree.Root)}, kind: \"exclusive\"}}"]);
+            }
+        }
+
+        StringBuilder config = new("// Generated by MSBuild hardened graph construction.\n");
+        config.Append("// msbuild_construction_host_os = ").Append(_hostOS).Append('\n');
+        config.Append("// msbuild_construction_host_architecture = ").Append(_hostArchitecture.ToString().ToLowerInvariant()).Append('\n');
+        config.Append("// msbuild_construction_host_runtime_identifier = ").Append(_hostRuntimeIdentifier).Append('\n');
+        config.Append("config({\n    resolvers: [{\n        kind: \"DScript\",\n        modules: [{moduleName: \"GenBuild\", projects: [")
+            .Append(PathLiteral('f', specPath)).Append("]}],\n    }],\n    mounts: [\n");
+        List<string> mounts = [.. outputDirectories];
+        mounts.Sort(StringComparer.Ordinal);
+        HashSet<string> mounted = new(FileUtilities.PathComparer);
+        foreach (string directory in mounts)
+        {
+            // An ancestor sorts before its descendants, so it is already mounted if it covers this directory.
+            bool covered = false;
+            for (string? ancestor = directory; ancestor is not null && !covered; ancestor = Path.GetDirectoryName(ancestor))
+            {
+                covered = mounted.Contains(ancestor);
+            }
+
+            if (covered)
+            {
+                continue;
+            }
+
+            config.Append("        {name: a`GenBuildOutput").Append(mounted.Count.ToString(CultureInfo.InvariantCulture))
+                .Append("`, path: ").Append(PathLiteral('p', directory))
+                .Append(", isReadable: true, isWritable: true, isScrubbable: false, trackSourceFileChanges: true},\n");
+            mounted.Add(directory);
+        }
+
+        config.Append("    ],\n});\n");
+        return new Publication(_destination, [(specPath, spec.ToString()), (_destination, config.ToString())], manifests);
+    }
+
+    private void AppendTool(StringBuilder spec, string name, string executable)
+        => spec.Append("const ").Append(name).Append(": Transformer.ToolDefinition = {exe: ")
+            .Append(PathLiteral('f', executable)).Append(", dependsOnCurrentHostOSDirectories: true};\n");
+
+    private string ToolSet(StringBuilder spec, List<string> tools, int consumer, Dictionary<string, int> producers,
+        Dictionary<string, string> toolSets)
+    {
+        string key = string.Join("\0", tools);
+        if (!toolSets.TryGetValue(key, out string? name))
+        {
+            name = "tools" + toolSets.Count.ToString(CultureInfo.InvariantCulture);
+            toolSets.Add(key, name);
+            spec.Append("const ").Append(name).Append(": File[] = [");
+            for (int i = 0; i < tools.Count; i++)
+            {
+                spec.Append(i == 0 ? "\n    " : ",\n    ").Append(Reference(tools[i], consumer, producers));
+            }
+
+            spec.Append("\n];\n\n");
+        }
+
+        return "..." + name;
+    }
+
+    private void AppendPip(StringBuilder spec, string name, string tool, string description, List<string> arguments,
+        bool managed, List<string> dependencies, List<string> outputs)
+    {
+        spec.Append("const ").Append(name).Append(" = Transformer.execute({\n    tool: ").Append(tool)
+            .Append(",\n    description: ").Append(StringLiteral(description)).Append(",\n    arguments: [");
+        for (int i = 0; i < arguments.Count; i++)
+        {
+            spec.Append(i == 0 ? "" : ", ").Append("Cmd.argument(").Append(StringLiteral(arguments[i])).Append(')');
+        }
+
+        spec.Append("],\n    workingDirectory: ").Append(PathLiteral('d', _directory)).Append(",\n    dependencies: [");
+        if (managed)
+        {
+            spec.Append("runtime, ");
+        }
+
+        spec.Append(string.Join(", ", dependencies)).Append("],\n    outputs: [").Append(string.Join(", ", outputs))
+            .Append("],\n    tempDirectory: Context.getTempDirectory(").Append(StringLiteral(name)).Append("),\n});\n\n");
+    }
+
+    private string Reference(string path, int consumer, Dictionary<string, int> producers)
+    {
+        if (!producers.TryGetValue(path, out int producer))
+        {
+            return PathLiteral('f', path);
+        }
+
+        Require(producer < consumer, $"BuildXL dependency '{path}' produced by a later action");
+        return $"a{producer.ToString(CultureInfo.InvariantCulture)}.getOutputFile({PathLiteral('p', path)})";
+    }
+
+    private string DotNetRoot()
+    {
+        string executable = _dotnet;
+#if NET
+        if (File.ResolveLinkTarget(_dotnet, returnFinalTarget: true) is FileSystemInfo target)
+        {
+            executable = target.FullName;
+        }
+#endif
+        return Path.GetDirectoryName(executable)!;
+    }
+
+    private static string TaskName(string taskType)
+        => taskType.Substring(taskType.LastIndexOf('.') + 1);
+
+    private string PathLiteral(char kind, string path)
+    {
+        if (path.IndexOfAny(['`', '\\']) < 0 && path.IndexOf("${", StringComparison.Ordinal) < 0)
+        {
+            Require(path.IndexOfAny(['\r', '\n', '\t']) < 0, $"BuildXL path '{path}'");
+            return kind + "`" + path + "`";
+        }
+
+        string absolutePath = $"Path.createFromAbsolutePathString({StringLiteral(path)})";
+        return kind switch
+        {
+            'f' => $"File.fromPath({absolutePath})",
+            'd' => $"Directory.fromPath({absolutePath})",
+            _ => absolutePath,
+        };
+    }
+
+    private string StringLiteral(string value)
+    {
+        Require(value.IndexOfAny(['\r', '\n', '\t']) < 0, $"BuildXL string '{value}'");
+        return "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
     }
 
     internal sealed class Publication
     {
         private readonly string _destination;
-        private readonly string _text;
+        private readonly List<(string Path, string Text)> _files;
         private readonly List<(string Path, byte[] Contents)> _manifests;
 
-        internal Publication(string destination, string text, List<(string Path, byte[] Contents)> manifests)
+        // Files are replaced in order; the destination, which references the others, is last.
+        internal Publication(string destination, List<(string Path, string Text)> files, List<(string Path, byte[] Contents)> manifests)
         {
             _destination = destination;
-            _text = text;
+            _files = files;
             _manifests = manifests;
         }
 
@@ -643,8 +860,8 @@ internal sealed class HardenedActionGraph
         {
             string manifestDirectory = _destination + ".actions";
             bool newDirectory = !Directory.Exists(manifestDirectory);
-            List<string> newManifests = [];
-            string temporary = _destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            List<string> newFiles = [];
+            string? temporary = null;
             bool published = false;
             try
             {
@@ -654,38 +871,47 @@ internal sealed class HardenedActionGraph
                     if (!File.Exists(path))
                     {
                         using FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write);
-                        newManifests.Add(path);
+                        newFiles.Add(path);
                         stream.Write(contents, 0, contents.Length);
                     }
                 }
 
-                if (!File.Exists(_destination) || File.ReadAllText(_destination) != _text)
+                foreach ((string path, string text) in _files)
                 {
-                    File.WriteAllText(temporary, _text, new UTF8Encoding(false));
-                    if (File.Exists(_destination))
+                    if (File.Exists(path) && File.ReadAllText(path) == text)
                     {
-                        File.Replace(temporary, _destination, null);
+                        continue;
+                    }
+
+                    temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    File.WriteAllText(temporary, text, new UTF8Encoding(false));
+                    if (File.Exists(path))
+                    {
+                        File.Replace(temporary, path, null);
                     }
                     else
                     {
-                        File.Move(temporary, _destination);
+                        File.Move(temporary, path);
+                        newFiles.Add(path);
                     }
+
+                    temporary = null;
                 }
 
                 published = true;
             }
             finally
             {
-                if (File.Exists(temporary))
+                if (temporary is not null && File.Exists(temporary))
                 {
                     File.Delete(temporary);
                 }
 
                 if (!published)
                 {
-                    foreach (string manifest in newManifests)
+                    foreach (string file in newFiles)
                     {
-                        File.Delete(manifest);
+                        File.Delete(file);
                     }
 
                     if (newDirectory && Directory.Exists(manifestDirectory))
@@ -823,6 +1049,9 @@ internal sealed class HardenedActionGraph
             "HardenedGraphUnsupportedConstruct", construct, "action graph construction");
 
     private sealed record TreeOutput(string Root, string Archive, string Dyndep, string Receipt);
+
+    private sealed record PlannedAction(ActionInvocation Action, string Manifest, bool Native, List<string> Inputs,
+        List<string> Tools, string? Policy);
 
     private sealed record ActionInvocation(byte[] Contents, string[] Inputs, string[] Outputs, string Assembly, string TaskType, TreeOutput[] Trees,
         HashSet<string> RequiredProducers)

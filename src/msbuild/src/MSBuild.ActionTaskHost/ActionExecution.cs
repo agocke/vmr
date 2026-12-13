@@ -29,6 +29,7 @@ internal static class ActionExecution
         }
 
         invocation.StagingRoot = Environment.GetEnvironmentVariable(stagingRootVariable);
+        string? executorTemporary = invocation.DirectPublication ? Environment.GetEnvironmentVariable("TMPDIR") : null;
         string? brokerLauncher = Environment.GetEnvironmentVariable(brokerLauncherVariable);
         string? brokerSocket = Environment.GetEnvironmentVariable(brokerSocketVariable);
         if (brokerLauncher is not null || brokerSocket is not null)
@@ -67,12 +68,19 @@ internal static class ActionExecution
             Environment.SetEnvironmentVariable(variable.Key, variable.Value);
         }
 
-        if (invocation.StagingRoot is not null)
+        string? temporary = invocation.StagingRoot;
+        if (temporary is null && !string.IsNullOrEmpty(executorTemporary) && Path.IsPathFullyQualified(executorTemporary))
+        {
+            // Host-owned staging belongs in the executor's private temporary directory, if it supplies one.
+            temporary = executorTemporary;
+        }
+
+        if (temporary is not null)
         {
             // Runtime/task initialization can use temporary files before staging is installed.
             foreach (string variable in new[] { "TMPDIR", "TMP", "TEMP" })
             {
-                Environment.SetEnvironmentVariable(variable, invocation.StagingRoot);
+                Environment.SetEnvironmentVariable(variable, temporary);
             }
         }
 
@@ -136,7 +144,7 @@ internal static class ActionExecution
             }
 
             publish?.Invoke();
-            staging.Publish();
+            staging.Publish(invocation.DirectPublication);
             Directory.SetCurrentDirectory(previousDirectory);
             foreach (string output in outputs)
             {

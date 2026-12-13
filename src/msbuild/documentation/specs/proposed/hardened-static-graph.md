@@ -3,8 +3,9 @@
 ## Purpose and status
 
 MSBuild becomes a graph compiler: it evaluates projects and target bodies,
-writes `build.ninja` and concrete task-invocation manifests, and exits. Ninja
-then launches independent task-host console processes. Execution requires
+writes an executor graph (a BuildXL configuration or `build.ninja`) and concrete
+task-invocation manifests, and exits. BuildXL or Ninja then launches independent
+task-host console processes. Execution requires
 neither the MSBuild engine nor another target interpreter or custom scheduler.
 
 This is experimental, opt-in behavior. Hardened mode requires graph emission
@@ -23,9 +24,9 @@ replacement for per-configuration preparation, not implemented behavior.
    restore/fetch and capture the known discovery and cache inputs.
 2. In a fresh evaluation, construct the complete requested target closure,
    executing only zero-I/O task invocations.
-3. Validate and publish the Ninja graph and invocation manifests, then exit
+3. Validate and publish the executor graph and invocation manifests, then exit
    without ordinary target execution.
-4. Run Ninja separately to execute the actions.
+4. Run BuildXL or Ninja separately to execute the actions.
 
 The current prototype uses global properties; all three paths are absolute.
 Restore must have completed before this invocation:
@@ -38,6 +39,11 @@ msbuild Demo.proj --hardened-graph -target:Build \
   -p:MSBuildActionDotNetHost=/tools/dotnet
 ninja -f /workspace/out/build.ninja
 ```
+
+The `MSBuildEmitActionGraph` extension selects the executor: `.dsc` emits a
+[BuildXL graph](#buildxl-graph); any other destination emits Ninja. For example,
+`-p:MSBuildEmitActionGraph=/workspace/out/config.dsc` is executed with
+`bxl /c:/workspace/out/config.dsc`.
 
 Graph generation must work from clean task outputs. Recording an ordinary
 build after executing its tasks does not satisfy this contract.
@@ -710,7 +716,8 @@ skipping. For example, Arcade's resource-source batch target requires a nonempty
 
 ## Persistent graph
 
-The graph bundle consists of `build.ninja` and versioned per-action invocation
+The graph bundle consists of the executor entry point (`build.ninja`, or a
+[BuildXL configuration and spec](#buildxl-graph)) and versioned per-action invocation
 manifests. No separate whole-graph JSON format is required.
 
 Each manifest contains:
@@ -749,6 +756,36 @@ Graph-input changes, including source-set changes, require explicitly rerunning
 MSBuild. The prototype does not install a Ninja regeneration rule that calls
 MSBuild. Ninja executes from the recorded graph working directory; hosts apply
 their invocation-specific execution directories.
+
+### BuildXL graph
+
+A `.dsc` destination publishes the same invocation manifests with a BuildXL
+configuration at the destination and a DScript spec at
+`<destination>.actions/graph.dsc`. Each action is one `Transformer.execute` pip
+with the same declared inputs, outputs and host/tool files as its Ninja edge.
+Actions are published in producer order, so a consumer references its producer's
+`getOutputFile` result rather than a source-file literal. A generated-source tree
+is a second pip that materializes the compiler's archive into an exclusive opaque
+directory and publishes its receipt.
+
+The configuration declares one writable, non-scrubbable mount for each minimal
+output directory. The managed host's .NET installation (the resolved directory
+of `MSBuildActionDotNetHost`) is a sealed source directory, so runtime files are
+tracked by content without enumerating them during construction. Pips depend on
+the host operating-system directories and receive BuildXL's private temporary
+directory. BuildXL reserves `Out` beside the configuration for objects, cache
+and logs; task outputs may not overlap it.
+
+BuildXL monitors every pip's file accesses and fails the build on undeclared
+reads or writes outside those system directories, rather than relying on
+timestamps. Its incrementality and cache are content-addressed: deleted outputs
+are restored from cache, and reverting an input reuses the earlier result.
+Because BuildXL already observes reads and blocks undeclared writes, the
+Landlock launcher is not nested inside it; combining
+`MSBuildActionSandboxLauncher` with a `.dsc` destination is a construction
+error. BuildXL removes declared outputs before running a pip and discards a
+failed pip's outputs, so its commands pass `--direct-publication` to the host.
+BuildXL has no generated clean target; remove outputs directly.
 
 ## Standalone task hosts
 

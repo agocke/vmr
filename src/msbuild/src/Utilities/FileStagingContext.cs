@@ -182,7 +182,11 @@ internal sealed class FileStagingContext
         }
     }
 
-    internal void Publish()
+    /// <param name="direct">
+    /// Write each destination in place. Only for executors that remove declared outputs before
+    /// an action and discard them after failure, so no sibling temporary file is needed.
+    /// </param>
+    internal void Publish(bool direct = false)
     {
         // Validate every member before replacing any destination. Publication is per-file,
         // not an atomic multi-file transaction, and does not defend against adversarial races.
@@ -198,6 +202,14 @@ internal sealed class FileStagingContext
         {
             string parent = Path.GetDirectoryName(path)!;
             Directory.CreateDirectory(parent);
+            if (direct)
+            {
+                using var destination = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+                using var source = File.OpenRead(MapAbsolute(path));
+                source.CopyTo(destination);
+                continue;
+            }
+
             string sibling = Path.Combine(parent, ".msbuild-publish-" + Guid.NewGuid().ToString("N"));
             try
             {

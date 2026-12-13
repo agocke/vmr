@@ -41,6 +41,9 @@ internal sealed class TaskInvocation
 
     internal string? StagingRoot { get; set; }
 
+    // Set by executors that remove declared outputs before running an action.
+    internal bool DirectPublication { get; set; }
+
     internal (string Launcher, string Socket)? ProcessLaunchBroker { get; set; }
 
     internal static TaskInvocation Read(string path)
