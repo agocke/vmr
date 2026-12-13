@@ -1,6 +1,7 @@
 # Standalone action-graph prototype roadmap
 
-MSBuild constructs concrete work; Ninja schedules independent task hosts.
+MSBuild constructs concrete work; BuildXL (by default) or Ninja schedules
+independent task hosts.
 This is the implementation checklist for the
 [action-graph contract](hardened-static-graph.md), not a general SDK-support claim.
 Checked items describe implemented, exercised behavior. Unchecked items are
@@ -15,6 +16,8 @@ counts do not describe the current acquisition path.
 ## Current foundation
 
 - [x] Emit a concrete Ninja graph without executing its file-producing tasks.
+- [x] Emit the same actions as a BuildXL graph, executed under BuildXL file-access
+  monitoring with content-addressed caching; genbuild's default backend.
 - [x] Run those tasks in engine-free processes after MSBuild exits.
 - [x] Build and start a bounded SDK C# executable on an external, SDK-free runtime.
 - [x] Build an SDK executable/library closure with generated project references.
@@ -210,12 +213,14 @@ From the VMR root, run with an external .NET 11 runtime:
 ```sh
 dotnet artifacts/bin/genbuild/Release/genbuild.dll restore path/Project.csproj -p:Configuration=Release -bl:{}
 dotnet artifacts/bin/genbuild/Release/genbuild.dll build path/Project.csproj -p:Configuration=Release -bl:{}
-ninja -C path -f obj/genbuild/build.ninja
+bxl /c:path/obj/genbuild/config.dsc
 ```
 
 `restore` performs ordinary preparation. `build` starts a separate hardened
-MSBuild process and emits the graph, not product files. Extra arguments are
-forwarded to MSBuild; `MSBuildEmitActionGraph` changes the graph destination.
+MSBuild process and emits the graph, not product files. `build --backend ninja`
+emits `obj/genbuild/build.ninja` for `ninja -C path -f obj/genbuild/build.ninja`.
+Extra arguments are forwarded to MSBuild; `MSBuildEmitActionGraph` changes the
+graph destination, and its `.dsc` extension selects BuildXL.
 Assembly composes the acquired source-built NuGet.Frameworks runtime binding
 into the packaged MSBuild manifest for out-of-process Restore nodes selected by
 `-m:N`; no manual worker-manifest overlay or inherited additional-deps

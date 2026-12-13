@@ -1050,9 +1050,11 @@
   </data>
   <data name="HelpMessage_53_HardenedGraphSwitch" Visibility="Public">
     <value>  -hardenedGraph[:True|False]
-                     Constructs an experimental standalone Ninja action graph.
-                     Requires the global properties MSBuildEmitActionGraph,
-                     MSBuildActionTaskHost, and MSBuildActionDotNetHost.
+                     Constructs an experimental standalone action graph:
+                     BuildXL when MSBuildEmitActionGraph ends in .dsc,
+                     otherwise Ninja. Requires the global properties
+                     MSBuildEmitActionGraph, MSBuildActionTaskHost, and
+                     MSBuildActionDotNetHost.
                      File-I/O tasks are emitted, not executed. Restore must
                      run separately. Requires a single in-process node.
                      (Alias: --hardened-graph)

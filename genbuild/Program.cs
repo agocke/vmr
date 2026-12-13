@@ -5,8 +5,9 @@ if (args is ["--help"] or ["-h"] or [])
 {
     Console.WriteLine("Usage: dotnet genbuild.dll <restore|build> <project> [MSBuild arguments]");
     Console.WriteLine("restore: prepare dependencies and capture graph inputs.");
-    Console.WriteLine("build: emit obj/genbuild/build.ninja without executing its actions.");
-    Console.WriteLine("build <project> --enforce-reads: require the packaged Linux read sandbox and explicit execution-image properties.");
+    Console.WriteLine("build: emit a BuildXL graph, obj/genbuild/config.dsc, without executing its actions.");
+    Console.WriteLine("build <project> --backend ninja: emit obj/genbuild/build.ninja instead.");
+    Console.WriteLine("build <project> --backend ninja --enforce-reads: require the packaged Linux read sandbox and explicit execution-image properties.");
     return args.Length == 0 ? 1 : 0;
 }
 
@@ -18,10 +19,38 @@ if (args.Length < 2 || args[0] is not ("restore" or "build"))
 
 try
 {
-    bool enforceReads = Array.IndexOf(args, "--enforce-reads", 2) >= 0;
-    if (enforceReads && args[0] != "build")
+    bool enforceReads = false;
+    string? backend = null;
+    List<string> forwarded = [];
+    for (int i = 2; i < args.Length; i++)
     {
-        throw new ArgumentException("--enforce-reads is only valid for build.");
+        if (args[i] == "--enforce-reads")
+        {
+            enforceReads = true;
+        }
+        else if (args[i] == "--backend")
+        {
+            if (backend is not null || i + 1 == args.Length || args[i + 1] is not ("buildxl" or "ninja"))
+            {
+                throw new ArgumentException("--backend requires 'buildxl' or 'ninja' and may be given once.");
+            }
+
+            backend = args[++i];
+        }
+        else
+        {
+            forwarded.Add(args[i]);
+        }
+    }
+
+    if ((enforceReads || backend is not null) && args[0] != "build")
+    {
+        throw new ArgumentException("--enforce-reads and --backend are only valid for build.");
+    }
+
+    if (enforceReads && backend != "ninja")
+    {
+        throw new ArgumentException("--enforce-reads requires --backend ninja; BuildXL monitors action file access itself.");
     }
 
     string toolset = Path.Combine(AppContext.BaseDirectory, "toolset");
@@ -58,7 +87,8 @@ try
     {
         // Package SDK discovery belongs to Restore, not hardened construction.
         start.Environment["MSBUILDDISABLENUGETSDKRESOLVER"] = "1";
-        string graph = Path.Combine(Path.GetDirectoryName(project)!, "obj", "genbuild", "build.ninja");
+        string graph = Path.Combine(Path.GetDirectoryName(project)!, "obj", "genbuild",
+            backend == "ninja" ? "build.ninja" : "config.dsc");
         start.ArgumentList.Add("-t:Build");
         start.ArgumentList.Add("--hardened-graph");
         start.ArgumentList.Add($"-p:MSBuildEmitActionGraph={graph}");
@@ -71,12 +101,9 @@ try
         }
     }
 
-    foreach (string argument in args.AsSpan(2))
+    foreach (string argument in forwarded)
     {
-        if (argument != "--enforce-reads")
-        {
-            start.ArgumentList.Add(argument);
-        }
+        start.ArgumentList.Add(argument);
     }
 
     if (enforceReads)

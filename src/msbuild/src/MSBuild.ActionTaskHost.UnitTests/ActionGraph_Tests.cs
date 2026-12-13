@@ -176,6 +176,68 @@ public sealed class ActionGraph_Tests(ITestOutputHelper output)
         File.GetLastWriteTimeUtc(rightCopy).ShouldBe(rightWrite);
     }
 
+    [LinuxOnlyFact]
+    public void BuildXLGraphExecutesProducerEdgesUnderAccessMonitoring()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string directory = Path.Combine(env.CreateFolder().Path, "with spaces");
+        Directory.CreateDirectory(directory);
+        string project = WriteProject(directory);
+        XDocument contents = XDocument.Load(project);
+        const string input = "left`1.input";
+        contents.Root!.Element("Target")!.ReplaceNodes(
+            new XElement("GraphTransformTask",
+                new XAttribute("File", "out/left.txt"), new XAttribute("Source", input),
+                new XAttribute("DeclaredInputs", input), new XAttribute("DeclaredOutputs", "out/left.txt")),
+            new XElement("GraphTransformTask",
+                new XAttribute("File", "out x/left-copy.txt"), new XAttribute("Source", "out/left.txt"),
+                new XAttribute("DeclaredInputs", "out/left.txt"), new XAttribute("DeclaredOutputs", "out x/left-copy.txt")),
+            new XElement("GraphTransformTask",
+                new XAttribute("File", "out/nested/final.txt"), new XAttribute("Source", "out x/left-copy.txt"),
+                new XAttribute("DeclaredInputs", "out x/left-copy.txt"), new XAttribute("DeclaredOutputs", "out/nested/final.txt")));
+        File.WriteAllText(project, contents.ToString());
+        File.WriteAllText(Path.Combine(directory, input), "left");
+        string config = Path.Combine(directory, "obj", "genbuild", "config.dsc");
+        string produced = Path.Combine(directory, "out", "left.txt");
+
+        Generate(project, config, out string log).ShouldBeTrue(log);
+
+        string spec = File.ReadAllText(Path.Combine(config + ".actions", "graph.dsc"));
+        spec.ShouldContain($"a0.getOutputFile(p`{produced}`)");
+        spec.ShouldContain("Cmd.argument(\"--direct-publication\")");
+        string configuration = File.ReadAllText(config);
+        // "out x" sorts between "out" and "out/nested"; the nested directory stays covered by "out".
+        configuration.ShouldContain($"path: p`{Path.Combine(directory, "out")}`");
+        configuration.ShouldContain($"path: p`{Path.Combine(directory, "out x")}`");
+        configuration.ShouldNotContain("GenBuildOutput2");
+        File.Exists(produced).ShouldBeFalse();
+
+        log = RunnerUtilities.RunProcessAndGetOutput("bxl",
+            $"/c:\"{config}\" /server- /enableLinuxEBPFSandbox- /logOutput:FullOutputOnError",
+            out bool success, outputHelper: _output);
+        success.ShouldBeTrue(log);
+        File.ReadAllText(Path.Combine(directory, "out", "nested", "final.txt")).ShouldBe("left|consumed|consumed|consumed");
+        Directory.GetFiles(Path.Combine(directory, "out"), ".msbuild-publish-*").ShouldBeEmpty();
+    }
+
+    [LinuxOnlyFact]
+    public void BuildXLGraphRejectsNestedReadSandbox()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string directory = env.CreateFolder().Path;
+        string project = WriteProject(directory);
+        string config = Path.Combine(directory, "config.dsc");
+        string arguments = $"-p:MSBuildActionSandboxLauncher=/bin/true -p:MSBuildActionSandboxReadFiles=\"{project}\""
+            + " -p:MSBuildActionEnvironment=TMPDIR";
+
+        Generate(project, config, out string log, arguments, new() { ["TMPDIR"] = directory }).ShouldBeFalse(log);
+
+        log.ShouldContain("MSB4286");
+        log.ShouldContain("BuildXL monitors action file access itself");
+        File.Exists(config).ShouldBeFalse();
+        Directory.Exists(config + ".actions").ShouldBeFalse();
+    }
+
     [UnixOnlyTheory]
     [InlineData(false)]
     [InlineData(true)]

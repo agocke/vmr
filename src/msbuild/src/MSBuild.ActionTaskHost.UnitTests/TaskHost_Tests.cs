@@ -133,6 +133,25 @@ public sealed class TaskHost_Tests(ITestOutputHelper output)
         File.ReadAllLines(destination).ShouldBe(["first;line", "literal%3Bvalue", "last\\line", destination]);
     }
 
+    [LinuxOnlyTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExecutorTemporaryDirectoryOnlyOverridesCapturedValueForDirectPublication(bool directPublication)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string directory = env.CreateFolder().Path;
+        string captured = Directory.CreateDirectory(Path.Combine(directory, "captured")).FullName;
+        string executor = Directory.CreateDirectory(Path.Combine(directory, "executor")).FullName;
+        string manifest = WriteInvocation(directory, typeof(ManifestProbeTask), ProbeParameters(),
+            new() { ["TMPDIR"] = captured });
+
+        Run(manifest, out string log, controls: new() { ["TMPDIR"] = executor }, directPublication: directPublication)
+            .ShouldBeTrue(log);
+
+        using JsonDocument result = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "probe.json")));
+        result.RootElement.GetProperty("constructorTemporaryDirectory").GetString().ShouldBe(directPublication ? executor : captured);
+    }
+
     [LinuxOnlyFact]
     public void StagesInProcessReadsAndWritesWithoutChangingLogicalValues()
     {
@@ -770,7 +789,8 @@ public sealed class TaskHost_Tests(ITestOutputHelper output)
         return path;
     }
 
-    private bool Run(string manifest, out string log, string? stagingRoot = null, Dictionary<string, string>? controls = null)
+    private bool Run(string manifest, out string log, string? stagingRoot = null, Dictionary<string, string>? controls = null,
+        bool directPublication = false)
     {
         Dictionary<string, string> environment = controls is null ? [] : new(controls);
         if (stagingRoot is not null)
@@ -782,6 +802,11 @@ public sealed class TaskHost_Tests(ITestOutputHelper output)
         string tests = typeof(TaskHost_Tests).Assembly.Location;
         string arguments = $"exec --runtimeconfig \"{Path.ChangeExtension(tests, ".runtimeconfig.json")}\""
             + $" --depsfile \"{Path.ChangeExtension(tests, ".deps.json")}\" \"{host}\" --invocation \"{manifest}\"";
+        if (directPublication)
+        {
+            arguments += " --direct-publication";
+        }
+
         log = RunnerUtilities.RunProcessAndGetOutput(
             Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
             arguments,
