@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection.Metadata;
@@ -13,7 +14,9 @@ if (args[0] == "graph")
     string raw = Path.GetFullPath(args[2]);
     string rewritten = Path.GetFullPath(args[3]);
     string published = Path.GetFullPath(args[4]);
-    int rawOwners = 0, rewriteOwners = 0, publicationOwners = 0;
+    // The compiler runs as a direct process without a manifest, so count graph edges for its output.
+    int rawOwners = File.ReadLines(args[1]).Count(line => line.StartsWith("build ", StringComparison.Ordinal) && NinjaOutputs(line).Contains(raw));
+    int rewriteOwners = 0, publicationOwners = 0;
     foreach (string file in Directory.GetFiles(args[1] + ".actions", "*.json"))
     {
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(file));
@@ -23,7 +26,6 @@ if (args[0] == "graph")
             .Select(item => Path.GetFullPath(item.GetProperty("itemSpec").GetString(), action.GetProperty("workingDirectory").GetString())).ToArray();
         string[] inputs = Paths("DeclaredInputs");
         string[] outputs = Paths("DeclaredOutputs");
-        rawOwners += outputs.Contains(raw) ? 1 : 0;
         if (outputs.Contains(rewritten))
         {
             string task = action.GetProperty("taskType").GetString();
@@ -46,6 +48,36 @@ if (args[0] == "graph")
     if (rawOwners != 1 || rewriteOwners != 1 || publicationOwners != 1)
     {
         throw new Exception("Each assembly must have exactly one producer.");
+    }
+
+    // The explicit and implicit outputs of a Ninja build statement, unescaped.
+    static IEnumerable<string> NinjaOutputs(string line)
+    {
+        var path = new System.Text.StringBuilder();
+        for (int i = "build ".Length; i < line.Length; i++)
+        {
+            char c = line[i];
+            if (c == '$' && i + 1 < line.Length)
+            {
+                path.Append(line[++i]);
+            }
+            else if (c is ' ' or '|' or ':')
+            {
+                if (path.Length > 0)
+                {
+                    yield return path.ToString();
+                    path.Clear();
+                }
+                if (c == ':')
+                {
+                    yield break;
+                }
+            }
+            else
+            {
+                path.Append(c);
+            }
+        }
     }
 }
 else

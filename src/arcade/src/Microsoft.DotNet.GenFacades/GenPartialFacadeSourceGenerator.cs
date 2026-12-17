@@ -1,8 +1,10 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+#if !GENBUILD
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
+#endif
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -15,6 +17,7 @@ namespace Microsoft.DotNet.GenFacades;
 
 public class GenPartialFacadeSourceGenerator
 {
+#if !GENBUILD
     public static bool Execute(
         string[] seeds,
         string contractAssembly,
@@ -27,7 +30,7 @@ public class GenPartialFacadeSourceGenerator
         string[] ignoreMissingTypesList = null,
         string[] OmitTypes = null,
         ITaskItem[] seedTypePreferencesList = null)
-        => ExecuteCore(
+        => Execute(
             seeds, contractAssembly, compileFiles, defineConstants, langVersion, outputSourcePath, logger,
             ignoreMissingTypes, ignoreMissingTypesList, OmitTypes, seedTypePreferencesList, TaskEnvironment.Fallback);
 
@@ -45,30 +48,37 @@ public class GenPartialFacadeSourceGenerator
         ITaskItem[] seedTypePreferencesList,
         TaskEnvironment taskEnvironment)
         => ExecuteCore(
-            seeds, contractAssembly, compileFiles, defineConstants, langVersion, outputSourcePath, logger,
-            ignoreMissingTypes, ignoreMissingTypesList, OmitTypes, seedTypePreferencesList, taskEnvironment);
+            seeds, contractAssembly, compileFiles, defineConstants, langVersion, outputSourcePath,
+            ignoreMissingTypes, ignoreMissingTypesList, OmitTypes,
+            seedTypePreferencesList?.Select(item => (item.ItemSpec, item.GetMetadata("Aliases"))),
+            new GeneratorEnvironment(
+                path => taskEnvironment.GetAbsolutePath(path).GetCanonicalForm().Value,
+                path => taskEnvironment.GetInputPath(path),
+                path => taskEnvironment.GetOutputPath(path),
+                message => logger.LogError(message),
+                message => logger.LogWarning(message)));
+#endif
 
-    private static bool ExecuteCore(
+    internal static bool ExecuteCore(
         string[] seeds,
         string contractAssembly,
         string[] compileFiles,
         string defineConstants,
         string langVersion,
         string outputSourcePath,
-        TaskLoggingHelper logger,
         bool ignoreMissingTypes,
         string[] ignoreMissingTypesList,
         string[] OmitTypes,
-        ITaskItem[] seedTypePreferencesList,
-        TaskEnvironment taskEnvironment)
+        IEnumerable<(string Type, string Aliases)> seedTypePreferencesList,
+        GeneratorEnvironment environment)
     {
-        Dictionary<string, string> seedTypePreferences = ParseSeedTypePreferences(seedTypePreferencesList, logger);
+        Dictionary<string, string> seedTypePreferences = ParseSeedTypePreferences(seedTypePreferencesList, environment);
 
-        IEnumerable<string> referenceTypes = GetPublicVisibleTypes(contractAssembly, taskEnvironment, includeTypeForwards: true);
+        IEnumerable<string> referenceTypes = GetPublicVisibleTypes(contractAssembly, environment, includeTypeForwards: true);
 
         // Normalizing and Removing Relative Segments from the seed paths.
         string[] distinctSeeds = seeds
-            .Select(seed => taskEnvironment.GetAbsolutePath(seed).GetCanonicalForm().Value)
+            .Select(environment.LogicalPath)
             .Distinct()
             .ToArray();
         string[] seedNames = distinctSeeds.Select(seed => Path.GetFileName(seed)).ToArray();
@@ -79,17 +89,17 @@ public class GenPartialFacadeSourceGenerator
                 .Where(g => g.Count() > 1)
                 .Select(y => y.Key);
 
-            logger.LogError("There are multiple versions of these assemblies: {0}. Please provide a single version.", string.Join(", ", duplicates));
+            environment.LogError($"There are multiple versions of these assemblies: {string.Join(", ", duplicates)}. Please provide a single version.");
             return false;
         }
 
-        IReadOnlyDictionary<string, IList<string>> seedTypes = GenerateTypeTable(distinctSeeds, taskEnvironment);
+        IReadOnlyDictionary<string, IList<string>> seedTypes = GenerateTypeTable(distinctSeeds, environment);
 
         if (OmitTypes != null)
             referenceTypes = referenceTypes.Where(type => !OmitTypes.Contains(type));
 
         var sourceGenerator = new SourceGenerator(
-            referenceTypes, seedTypes, seedTypePreferences, outputSourcePath, ignoreMissingTypesList, logger, taskEnvironment);
+            referenceTypes, seedTypes, seedTypePreferences, outputSourcePath, ignoreMissingTypesList, environment);
         return sourceGenerator.GenerateSource(compileFiles, ParseDefineConstants(defineConstants), langVersion, ignoreMissingTypes);
     }
 
@@ -98,7 +108,8 @@ public class GenPartialFacadeSourceGenerator
         return defineConstants?.Split(';', ',').Where(t => !string.IsNullOrEmpty(t)).ToArray();
     }
 
-    private static Dictionary<string, string> ParseSeedTypePreferences(ITaskItem[] preferences, TaskLoggingHelper logger)
+    private static Dictionary<string, string> ParseSeedTypePreferences(
+        IEnumerable<(string Type, string Aliases)> preferences, GeneratorEnvironment environment)
     {
         var dictionary = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -106,8 +117,8 @@ public class GenPartialFacadeSourceGenerator
         {
             foreach (var item in preferences)
             {
-                string key = item.ItemSpec;
-                string value = item.GetMetadata("Aliases");
+                string key = item.Type;
+                string value = item.Aliases;
 
                 if (value != null)
                 {
@@ -115,14 +126,14 @@ public class GenPartialFacadeSourceGenerator
 
                     if (dictionary.TryGetValue(key, out existingValue))
                     {
-                        logger.LogWarning($"Overriding SeedType{existingValue} for type {key} with {value}");
+                        environment.LogWarning($"Overriding SeedType{existingValue} for type {key} with {value}");
                     }
 
                     dictionary[key] = value;
                 }
                 else
                 {
-                    logger.LogWarning($"No Alias has been provided for type {key}");
+                    environment.LogWarning($"No Alias has been provided for type {key}");
                 }
             }
         }
@@ -131,10 +142,10 @@ public class GenPartialFacadeSourceGenerator
     }
 
     private static IEnumerable<string> GetPublicVisibleTypes(
-        string assembly, TaskEnvironment taskEnvironment, bool includeTypeForwards = false)
+        string assembly, GeneratorEnvironment environment, bool includeTypeForwards = false)
     {
         using (var peReader = new PEReader(new FileStream(
-            taskEnvironment.GetInputPath(assembly), FileMode.Open, FileAccess.Read, FileShare.Delete | FileShare.Read)))
+            environment.InputPath(assembly), FileMode.Open, FileAccess.Read, FileShare.Delete | FileShare.Read)))
         {
             if (peReader.HasMetadata)
             {
@@ -180,12 +191,12 @@ public class GenPartialFacadeSourceGenerator
     }
 
     private static IReadOnlyDictionary<string, IList<string>> GenerateTypeTable(
-        IEnumerable<string> seedAssemblies, TaskEnvironment taskEnvironment)
+        IEnumerable<string> seedAssemblies, GeneratorEnvironment environment)
     {
         var typeTable = new Dictionary<string, IList<string>>();
         foreach(string assembly in seedAssemblies)
         {                
-            IEnumerable<string> types = GetPublicVisibleTypes(assembly, taskEnvironment);
+            IEnumerable<string> types = GetPublicVisibleTypes(assembly, environment);
             foreach (string type in types)
             {
                 AddTypeToTable(typeTable, type, Path.GetFileName(assembly));

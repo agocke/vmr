@@ -23,6 +23,149 @@ public sealed class ActionGraph_Tests(ITestOutputHelper output)
 {
     private readonly ITestOutputHelper _output = output;
 
+    [LinuxOnlyTheory]
+    [InlineData("TaskFactory=\"HostedTool\"", "")]
+    [InlineData("", "DeclaredTool=\"hosted\"")]
+    public void HostedToolsRecordJsonWithoutLoadingTheImplementation(string registration, string invocation)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string directory = env.CreateFolder().Path;
+        string project = Path.Combine(directory, "build.proj");
+        string graph = Path.Combine(directory, "build.ninja");
+        string tool = env.CreateFile(Path.Combine(directory, "tool.dll"), "not an assembly").Path;
+        string host = env.CreateFile(Path.Combine(directory, "host.dll"), "").Path;
+        File.WriteAllText(Path.ChangeExtension(host, ".deps.json"), "{}");
+        File.WriteAllText(Path.ChangeExtension(host, ".runtimeconfig.json"), "{}");
+        File.WriteAllText(project, $$"""
+            <Project>
+              <UsingTask TaskName="Example.Format" AssemblyFile="tool.dll" {{registration}} />
+              <Target Name="Build">
+                <Format {{invocation}} Text="first;second" DeclaredInputs="" DeclaredOutputs="out.txt" />
+              </Target>
+            </Project>
+            """);
+
+        Generate(project, graph, out string log, $"-p:MSBuildActionToolHost=\"{host}\"").ShouldBeTrue(log);
+
+        string manifest = Directory.GetFiles(graph + ".actions", "*.json").Single();
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(manifest));
+        document.RootElement.GetProperty("taskType").GetString().ShouldBe("Example.Format");
+        document.RootElement.GetProperty("taskAssembly").GetString().ShouldBe(tool);
+        document.RootElement.GetProperty("parameters").GetProperty("Text").GetProperty("scalar").GetString().ShouldBe("first;second");
+        string ninja = File.ReadAllText(graph);
+        ninja.ShouldContain("@" + manifest);
+        ninja.ShouldContain(host);
+        ninja.ShouldNotContain("--invocation");
+        Directory.GetFiles(graph + ".actions", "*.rsp").ShouldBeEmpty();
+    }
+
+    [LinuxOnlyTheory]
+    [InlineData("config.dsc")]
+    [InlineData("build.ninja")]
+    public void DeclaredExecLowersWithoutLoadingItsImplementation(string filename)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string directory = env.CreateFolder().Path;
+        string project = Path.Combine(directory, "build.proj");
+        string graph = Path.Combine(directory, filename);
+        string tool = env.CreateFile(Path.Combine(directory, "tool.dll"), "not an assembly").Path;
+        File.WriteAllText(project, $$"""
+            <Project>
+              <UsingTask TaskName="GenBuild.Tasks.DeclaredExec" AssemblyFile="missing/GenBuild.Tasks.dll" />
+              <Target Name="Build">
+                <DeclaredExec Executable="$(MSBuildActionDotNetHost)" Arguments="{{tool}};two words;semi%3Bcolon"
+                              ResponseFileCommands="first;second" EnvironmentVariables="GREETING=hello"
+                              DeclaredInputs="$(MSBuildActionDotNetHost);{{tool}}" DeclaredOutputs="out.txt" />
+              </Target>
+            </Project>
+            """);
+
+        Generate(project, graph, out string log).ShouldBeTrue(log);
+
+        string spec = File.ReadAllText(filename == "config.dsc" ? Path.Combine(graph + ".actions", "graph.dsc") : graph);
+        string response = Directory.GetFiles(graph + ".actions", "*.rsp").Single();
+        File.ReadAllText(response).ShouldBe("first;second");
+        if (filename == "config.dsc")
+        {
+            spec.ShouldContain($"""Cmd.argument("{tool}"), Cmd.argument("two words"), Cmd.argument("semi;colon"), Cmd.argument("@{response}")""");
+            spec.ShouldContain("""{name: "GREETING", value: "hello"}""");
+            spec.ShouldContain("tool: managedHost");
+            spec.ShouldContain("description: \"tool ");
+        }
+        else
+        {
+            spec.ShouldContain($"'{tool}' 'two words' 'semi;colon' '@{response}'");
+            spec.ShouldContain("env -i -- 'GREETING=hello' ");
+        }
+        spec.ShouldNotContain("--invocation");
+        spec.ShouldNotContain("MSBuild.ActionTaskHost.dll");
+        spec.ShouldNotContain("GenBuild.Tasks.dll");
+        Directory.GetFiles(graph + ".actions", "*.json").ShouldBeEmpty();
+
+        File.WriteAllText(project, File.ReadAllText(project).Replace("DeclaredInputs=\"$(MSBuildActionDotNetHost);", "DeclaredInputs=\""));
+        File.Delete(graph);
+        Generate(project, graph, out log).ShouldBeFalse(log);
+        log.ShouldContain("absent from DeclaredInputs");
+        File.Exists(graph).ShouldBeFalse();
+    }
+
+    [LinuxOnlyFact]
+    public void DeclaredExecRunsTheExecutableWithExactArgumentsAndOnlyDeclaredEnvironment()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string directory = env.CreateFolder().Path;
+        string project = Path.Combine(directory, "build.proj");
+        string graph = Path.Combine(directory, "build.ninja");
+        File.WriteAllText(project, """
+            <Project>
+              <UsingTask TaskName="GenBuild.Tasks.DeclaredExec" AssemblyFile="GenBuild.Tasks.dll" />
+              <Target Name="Build">
+                <DeclaredExec Executable="/bin/sh" Arguments="-c;echo &quot;$0|$GREETING&quot; &gt; out.txt%3B env &gt;&gt; out.txt;it's one"
+                              EnvironmentVariables="GREETING=hello world"
+                              DeclaredInputs="/bin/sh" DeclaredOutputs="out.txt" />
+              </Target>
+            </Project>
+            """);
+
+        Generate(project, graph, out string log).ShouldBeTrue(log);
+        File.ReadAllText(graph).ShouldNotContain(".rsp");
+        string ninja = Ninja(graph, out bool success);
+        success.ShouldBeTrue(ninja);
+
+        string[] lines = File.ReadAllLines(Path.Combine(directory, "out.txt"));
+        lines[0].ShouldBe("it's one|hello world");
+        lines.ShouldContain("GREETING=hello world");
+        lines.ShouldNotContain(line => line.StartsWith("HOME=", StringComparison.Ordinal));
+    }
+
+    [LinuxOnlyTheory]
+    [InlineData("Example.Format", """<Format DeclaredTool="true" DeclaredInputs="" DeclaredOutputs="out.txt" />""", "DeclaredTool=\"true\" planners")]
+    [InlineData("GenBuild.Tasks.DeclaredExec", """<DeclaredExec Executable="/bin/sh" Command="x" DeclaredInputs="/bin/sh" DeclaredOutputs="out.txt" />""", "DeclaredExec parameter 'Command'")]
+    [InlineData("GenBuild.Tasks.DeclaredExec", """<DeclaredExec Executable="sh" DeclaredInputs="/bin/sh" DeclaredOutputs="out.txt" />""", "nonabsolute DeclaredExec executable 'sh'")]
+    [InlineData("GenBuild.Tasks.DeclaredExec", """<DeclaredExec Executable="/bin/sh" EnvironmentVariables="TMPDIR=/tmp" DeclaredInputs="/bin/sh" DeclaredOutputs="out.txt" />""", "'TMPDIR' supplied by the executor")]
+    [InlineData("GenBuild.Tasks.DeclaredExec", """<DeclaredExec Executable="/bin/sh" DeclaredInputs="" DeclaredOutputs="" />""", "DeclaredExec without DeclaredOutputs")]
+    [InlineData("DeclaredExec", """<DeclaredExec Executable="/bin/sh" DeclaredInputs="/bin/sh" DeclaredOutputs="out.txt" />""", "registered by its short name")]
+    public void RejectsInvalidDeclaredExecBeforePublishingGraph(string registration, string task, string error)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string directory = env.CreateFolder().Path;
+        string project = Path.Combine(directory, "build.proj");
+        string graph = Path.Combine(directory, "build.ninja");
+        File.WriteAllText(project, $$"""
+            <Project>
+              <UsingTask TaskName="{{registration}}" AssemblyFile="tasks.dll" />
+              <Target Name="Build">
+                {{task}}
+              </Target>
+            </Project>
+            """);
+
+        Generate(project, graph, out string log).ShouldBeFalse(log);
+
+        log.ShouldContain(error);
+        File.Exists(graph).ShouldBeFalse();
+    }
+
     [LinuxOnlyFact]
     public void ReadSandboxPoliciesPreserveExactInputsAndProducerEdges()
     {

@@ -3,7 +3,7 @@ using System.Diagnostics;
 
 if (args is ["--help"] or ["-h"] or [])
 {
-    Console.WriteLine("Usage: dotnet genbuild.dll <restore|build> <project> [MSBuild arguments]");
+    Console.WriteLine("Usage: genbuild <restore|build> <project> [MSBuild arguments]");
     Console.WriteLine("restore: prepare dependencies and capture graph inputs.");
     Console.WriteLine("build: emit a BuildXL graph, obj/genbuild/config.dsc, without executing its actions.");
     Console.WriteLine("build <project> --backend ninja: emit obj/genbuild/build.ninja instead.");
@@ -55,8 +55,7 @@ try
 
     string toolset = Path.Combine(AppContext.BaseDirectory, "toolset");
     string engine = Path.Combine(toolset, "MSBuild.dll");
-    string host = Environment.ProcessPath
-        ?? throw new InvalidOperationException("The external dotnet host path is unavailable.");
+    string host = GetDotNetHost();
     string project = Path.GetFullPath(args[1]);
 
     if (!File.Exists(engine))
@@ -93,12 +92,8 @@ try
         start.ArgumentList.Add("--hardened-graph");
         start.ArgumentList.Add($"-p:MSBuildEmitActionGraph={graph}");
         start.ArgumentList.Add($"-p:MSBuildActionTaskHost={Path.Combine(toolset, "action-host", "MSBuild.ActionTaskHost.dll")}");
+        start.ArgumentList.Add($"-p:MSBuildActionToolHost={Path.Combine(toolset, "tool-host", "GenBuild.ToolHost.dll")}");
         start.ArgumentList.Add($"-p:MSBuildActionDotNetHost={host}");
-        string nativeHost = Path.Combine(toolset, "native-action-host", "MSBuild.ActionTaskHost");
-        if (File.Exists(nativeHost))
-        {
-            start.ArgumentList.Add($"-p:MSBuildNativeActionTaskHost={nativeHost}");
-        }
     }
 
     foreach (string argument in forwarded)
@@ -136,4 +131,32 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or W
 {
     Console.Error.WriteLine($"genbuild: {ex.Message}");
     return 1;
+}
+
+static string GetDotNetHost()
+{
+    string? configuredHost = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
+    if (!string.IsNullOrEmpty(configuredHost))
+    {
+        return configuredHost;
+    }
+
+    string? processPath = Environment.ProcessPath;
+    if (!string.IsNullOrEmpty(processPath) &&
+        string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet", StringComparison.OrdinalIgnoreCase))
+    {
+        return processPath;
+    }
+
+    string? dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT");
+    if (!string.IsNullOrEmpty(dotnetRoot))
+    {
+        string rootHost = Path.Combine(dotnetRoot, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        if (File.Exists(rootHost))
+        {
+            return rootHost;
+        }
+    }
+
+    return OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
 }

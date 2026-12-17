@@ -6,6 +6,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -35,6 +36,15 @@ internal sealed class HardenedActionGraph
     internal const string HostRuntimeIdentifierProperty = "MSBuildGraphHostRuntimeIdentifier";
     internal const string RequiredOutputDirectoryItem = "_MSBuildRequiredOutputDirectory";
     internal const string ProducedFileItem = "_MSBuildActionOutput";
+
+    // Lowered natively by type name; GenBuild.Tasks.dll implements the same contract for ordinary builds.
+    private const string DeclaredExecType = HardenedTaskClassificationResolver.DeclaredExecType;
+
+    private static readonly string[] s_declaredExecParameters =
+        ["Executable", "Arguments", "ResponseFileCommands", "EnvironmentVariables", "DeclaredInputs", "DeclaredOutputs", "DeclaredOutputTrees"];
+
+    // Temporary directories and the Windows installation root belong to the executor, as in DeclaredExec.
+    private static readonly string[] s_executorEnvironment = ["TMPDIR", "TMP", "TEMP", "SystemRoot"];
 
     private static readonly HashSet<string> s_intrinsicFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -130,9 +140,8 @@ internal sealed class HardenedActionGraph
 
     private readonly string _destination;
     private readonly string _host;
+    private readonly string _toolHost;
     private readonly string _dotnet;
-    private readonly string _nativeHost;
-    private readonly NativeTaskHostCatalog? _nativeCatalog;
     private readonly ActionReadSandbox? _readSandbox;
     private readonly string _directory;
     private readonly string _hostOS;
@@ -163,8 +172,8 @@ internal sealed class HardenedActionGraph
             "a nonabsolute MSBuildEmitActionGraph destination");
         _destination = Path.GetFullPath(project.GetPropertyValue("MSBuildEmitActionGraph"));
         _host = project.GetPropertyValue("MSBuildActionTaskHost");
+        _toolHost = project.GetPropertyValue("MSBuildActionToolHost");
         _dotnet = project.GetPropertyValue("MSBuildActionDotNetHost");
-        _nativeHost = project.GetPropertyValue("MSBuildNativeActionTaskHost");
         Dictionary<string, string> actionEnvironment = new(StringComparer.Ordinal);
         foreach (string name in ExpressionShredder.SplitSemiColonSeparatedList(project.GetPropertyValue("MSBuildActionEnvironment")))
         {
@@ -185,8 +194,8 @@ internal sealed class HardenedActionGraph
         {
             Require(FileUtilities.PathsEqual(_destination, parent._destination) &&
                 FileUtilities.PathsEqual(_host, parent._host) &&
+                _toolHost == parent._toolHost &&
                 FileUtilities.PathsEqual(_dotnet, parent._dotnet) &&
-                _nativeHost == parent._nativeHost &&
                 _hostOS == parent._hostOS &&
                 _hostArchitecture == parent._hostArchitecture &&
                 _hostRuntimeIdentifier == parent._hostRuntimeIdentifier,
@@ -210,16 +219,6 @@ internal sealed class HardenedActionGraph
         {
             Require(Path.IsPathRooted(_host) && File.Exists(_host), "a missing or nonabsolute MSBuildActionTaskHost");
             Require(Path.IsPathRooted(_dotnet) && File.Exists(_dotnet), "a missing or nonabsolute MSBuildActionDotNetHost");
-            if (_nativeHost.Length != 0)
-            {
-                Require(Path.IsPathRooted(_nativeHost) && File.Exists(_nativeHost) && File.Exists(_nativeHost + ".json"),
-                    "a missing or nonabsolute MSBuildNativeActionTaskHost or its catalog");
-                _nativeCatalog = new NativeTaskHostCatalog(_nativeHost);
-            }
-        }
-        else
-        {
-            _nativeCatalog = parent._nativeCatalog;
         }
     }
 
@@ -265,10 +264,20 @@ internal sealed class HardenedActionGraph
         }
     }
 
-    // Capture both concrete parameter interpretations; only the executor knows the parameter types.
-    internal bool Record(ProjectInstance project, ProjectTaskInstance node, ItemBucket bucket, LoggingContext loggingContext, ITaskHost? hostObject)
+    internal bool Record(ProjectInstance project, ProjectTaskInstance node, ItemBucket bucket, LoggingContext loggingContext,
+        ITaskHost? hostObject)
     {
         Dictionary<string, (string, ElementLocation)> expressions = new(node.ParametersForBuild, MSBuildNameIgnoreCaseComparer.Default);
+        bool hosted = expressions.TryGetValue("DeclaredTool", out var mode);
+        if (hosted)
+        {
+            Require(!mode.Item1.Equals("true", StringComparison.OrdinalIgnoreCase),
+                $"DeclaredTool=\"true\" planners; run external programs with {DeclaredExecType}", mode.Item2);
+            Require(mode.Item1.Equals("hosted", StringComparison.OrdinalIgnoreCase),
+                "DeclaredTool other than literal hosted", mode.Item2);
+            expressions.Remove("DeclaredTool");
+        }
+
         Require(expressions.TryGetValue("DeclaredInputs", out var input), "missing DeclaredInputs", node.Location);
         Require(expressions.TryGetValue("DeclaredOutputs", out var output), "missing DeclaredOutputs", node.Location);
         ITaskItem[] inputItems = [.. bucket.Expander.ExpandIntoTaskItemsLeaveEscaped(input.Item1, ExpanderOptions.ExpandAll, input.Item2)];
@@ -296,7 +305,7 @@ internal sealed class HardenedActionGraph
                     Path.IsPathFullyQualified(tree.GetMetadata("ArchiveFile")) &&
                     Path.IsPathFullyQualified(tree.GetMetadata("DyndepFile")) &&
                     Path.IsPathFullyQualified(tree.GetMetadata("ReceiptFile")),
-                    "nonabsolute compiler output-tree paths", node.Location);
+                    "nonabsolute output-tree paths", node.Location);
                 string root = Path.TrimEndingDirectorySeparator(CanonicalPath(tree.ItemSpec, node.Location));
                 string archive = CanonicalPath(tree.GetMetadata("ArchiveFile"), node.Location);
                 string dyndep = CanonicalPath(tree.GetMetadata("DyndepFile"), node.Location);
@@ -306,26 +315,25 @@ internal sealed class HardenedActionGraph
                     Array.Exists(outputs, path => FileUtilities.PathsEqual(path, dyndep)),
                     "tree archive and dyndep absent from DeclaredOutputs", node.Location);
                 Require(!Array.Exists(outputs, path => FileUtilities.PathsEqual(path, receipt)),
-                    "tree receipt also declared as a compiler output", node.Location);
+                    "tree receipt also declared as an output", node.Location);
                 trees.Add(new(root, archive, dyndep, receipt));
             }
         }
 
-        if (inputs.Length == 0 && outputs.Length == 0)
+        // Zero-I/O tasks run during construction, but DeclaredExec is never loaded.
+        bool constructionTime = !hosted && inputs.Length == 0 && outputs.Length == 0;
+        if (constructionTime && !HardenedTaskClassificationResolver.IsDeclaredExecName(node.Name))
         {
             return false;
         }
 
-        Require(outputs.Length != 0, "a file-I/O action without outputs", node.Location);
-        Require(node.Outputs.Count == 0, "Output mappings on file-I/O actions", node.Location);
-        Require(hostObject is null, "task host objects", node.Location);
         TaskHostParameters identity = TaskBuilder.GatherTaskIdentityParameters(node, bucket.Expander);
         bool registered = project.TaskRegistry.TryGetRegisteredTaskForAction(
-            node.Name, identity, true, loggingContext, out AssemblyLoadInfo assembly, out string typeName);
+            node.Name, identity, true, loggingContext, out AssemblyLoadInfo assembly, out string typeName, out bool registeredHosted);
         if (!registered)
         {
             registered = project.TaskRegistry.TryGetRegisteredTaskForAction(
-                node.Name, identity, false, loggingContext, out assembly, out typeName);
+                node.Name, identity, false, loggingContext, out assembly, out typeName, out registeredHosted);
         }
 
         if (!registered && TaskClassRegistry.TryGetRegistration(node.Name, out TaskClassRegistration? registration) &&
@@ -335,17 +343,128 @@ internal sealed class HardenedActionGraph
             typeName = loaded.Type.FullName!;
         }
 
-        Require(assembly is not null && !string.IsNullOrEmpty(assembly.AssemblyFile),
-            "a task without an explicit assembly registration, a custom task factory, or specialized hosting", node.Location);
-        string taskAssembly = CanonicalPath(assembly!.AssemblyFile, node.Location);
-        Require(trees.Count == 0 || (trees.Count == 1 &&
-            typeName == "Microsoft.CodeAnalysis.BuildTasks.CompileManaged"),
-            "output trees outside the single-tree CompileManaged profile", node.Location);
+        // Graph construction identifies DeclaredExec by name alone, so the name must be unambiguous.
+        Require(!string.Equals(typeName, "DeclaredExec", StringComparison.OrdinalIgnoreCase),
+            $"DeclaredExec registered by its short name; register {DeclaredExecType}", node.Location);
+        bool exec = registered && string.Equals(typeName, DeclaredExecType, StringComparison.OrdinalIgnoreCase);
+        if (constructionTime && !exec)
+        {
+            return false;
+        }
+
+        Require(outputs.Length != 0, "a file-I/O action without outputs", node.Location);
+        Require(node.Outputs.Count == 0, "Output mappings on file-I/O actions", node.Location);
+        Require(hostObject is null, "task host objects", node.Location);
         foreach (string path in outputs)
         {
             Require(!Directory.Exists(path), $"directory output '{path}'", node.Location);
         }
 
+        if (exec)
+        {
+            Require(!hosted && !registeredHosted, "DeclaredExec with hosted binding", node.Location);
+            RecordDeclaredExec(node, bucket, expressions, inputs, outputs, trees, requiredProducers);
+            return true;
+        }
+
+        Require(assembly is not null && !string.IsNullOrEmpty(assembly.AssemblyFile),
+            "a task without an explicit assembly registration, a custom task factory, or specialized hosting", node.Location);
+        hosted |= registeredHosted;
+        string taskAssembly = CanonicalPath(assembly!.AssemblyFile, node.Location);
+        Require(trees.Count == 0, $"output trees outside {DeclaredExecType}", node.Location);
+        byte[] invocation = Invocation(node, bucket, expressions, taskAssembly, typeName, hosted, footprintOnly: false);
+        if (hosted)
+        {
+            Require(project.GlobalProperties.ContainsKey("MSBuildActionToolHost") && Path.IsPathFullyQualified(_toolHost),
+                "a missing or nonabsolute MSBuildActionToolHost", node.Location);
+            string[] files = [.. inputs, taskAssembly, _dotnet, _toolHost, Path.ChangeExtension(_toolHost, ".deps.json"),
+                Path.ChangeExtension(_toolHost, ".runtimeconfig.json")];
+            _actions.Add(new(invocation, files, outputs, taskAssembly, typeName, [], requiredProducers, [_toolHost], _directory));
+        }
+        else
+        {
+            _actions.Add(new(invocation, [.. inputs, taskAssembly], outputs, taskAssembly, typeName, [], requiredProducers));
+        }
+        return true;
+    }
+
+    // Lowers DeclaredExec to a direct process action with the same contract as its ordinary implementation.
+    private void RecordDeclaredExec(ProjectTaskInstance node, ItemBucket bucket, Dictionary<string, (string, ElementLocation)> expressions,
+        string[] inputs, string[] outputs, List<TreeOutput> trees, HashSet<string> requiredProducers)
+    {
+        foreach (KeyValuePair<string, (string Value, ElementLocation Location)> parameter in expressions)
+        {
+            Require(Array.Exists(s_declaredExecParameters, name => MSBuildNameIgnoreCaseComparer.Default.Equals(name, parameter.Key)),
+                $"DeclaredExec parameter '{parameter.Key}'", parameter.Value.Location);
+        }
+
+        Require(expressions.TryGetValue("Executable", out var executableExpression), "DeclaredExec without an Executable", node.Location);
+        string executable = bucket.Expander.ExpandIntoStringAndUnescape(
+            executableExpression.Item1, ExpanderOptions.ExpandAll, executableExpression.Item2);
+        Require(Path.IsPathFullyQualified(executable),
+            $"nonabsolute DeclaredExec executable '{executable}'; PATH is not searched", executableExpression.Item2);
+        executable = CanonicalPath(executable, executableExpression.Item2);
+        Require(Array.Exists(inputs, path => FileUtilities.PathsEqual(path, executable)),
+            $"DeclaredExec executable '{executable}' absent from DeclaredInputs", executableExpression.Item2);
+
+        // Bind exactly as TaskExecutionHost binds string and string[] parameters.
+        List<string> arguments = [];
+        if (expressions.TryGetValue("Arguments", out var argumentExpression))
+        {
+            foreach (TaskItem argument in bucket.Expander.ExpandIntoTaskItemsLeaveEscaped(
+                argumentExpression.Item1, ExpanderOptions.ExpandAll, argumentExpression.Item2))
+            {
+                arguments.Add(argument.ItemSpec);
+            }
+        }
+
+        string response = expressions.TryGetValue("ResponseFileCommands", out var responseExpression)
+            ? bucket.Expander.ExpandIntoStringAndUnescape(responseExpression.Item1, ExpanderOptions.ExpandAll, responseExpression.Item2)
+            : "";
+        SortedDictionary<string, string> environment = new(NativeMethodsShared.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        if (expressions.TryGetValue("EnvironmentVariables", out var environmentExpression))
+        {
+            foreach (TaskItem item in bucket.Expander.ExpandIntoTaskItemsLeaveEscaped(
+                environmentExpression.Item1, ExpanderOptions.ExpandAll, environmentExpression.Item2))
+            {
+                string variable = item.ItemSpec;
+                int separator = variable.IndexOf('=');
+                string name = separator > 0 ? variable.Substring(0, separator) : "";
+                ElementLocation location = environmentExpression.Item2;
+                Require(name.Length != 0, $"DeclaredExec environment variable '{variable}' not of the form NAME=value", location);
+                Require(!IsExecutorVariable(name), $"DeclaredExec environment variable '{name}' supplied by the executor", location);
+                Require(!_environment.ContainsKey(name),
+                    $"DeclaredExec environment variable '{name}' also selected by MSBuildActionEnvironment", location);
+                Require(!environment.ContainsKey(name), $"DeclaredExec environment variable '{name}' declared more than once", location);
+                environment.Add(name, variable.Substring(separator + 1));
+            }
+        }
+
+        Require(trees.Count <= 1, "more than one DeclaredExec output tree", node.Location);
+
+        // The process writes the archive; indexing its members is a separate action.
+        string[] processOutputs = trees.Count == 0 ? outputs :
+            Array.FindAll(outputs, path => !FileUtilities.PathsEqual(path, trees[0].Dyndep));
+        _actions.Add(new(response.Length == 0 ? null : Encoding.UTF8.GetBytes(response), inputs, processOutputs, executable,
+            DeclaredExecType, [], requiredProducers, arguments, _directory, ManifestExtension: ".rsp", Executable: executable,
+            Environment: [.. environment]));
+        if (trees.Count != 0)
+        {
+            // Tree utilities consume just the footprint and never bind DeclaredExec.
+            _actions.Add(new(Invocation(node, bucket, expressions, _host, DeclaredExecType, hosted: false, footprintOnly: true),
+                [trees[0].Archive], [trees[0].Dyndep], _host, DeclaredExecType, [.. trees], new(FileUtilities.PathComparer),
+                WriteDyndep: true));
+        }
+    }
+
+    private static bool IsExecutorVariable(string name)
+        => name.StartsWith("MSBUILD_ACTION_", StringComparison.OrdinalIgnoreCase) ||
+            Array.Exists(s_executorEnvironment, owned => owned.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+    // Deferred binding needs both parameter interpretations.
+    private byte[] Invocation(ProjectTaskInstance node, ItemBucket bucket, Dictionary<string, (string, ElementLocation)> expressions,
+        string taskAssembly, string typeName, bool hosted, bool footprintOnly)
+    {
         using MemoryStream stream = new();
         using (Utf8JsonWriter json = new(stream))
         {
@@ -354,19 +473,29 @@ internal sealed class HardenedActionGraph
             json.WriteString("taskAssembly", taskAssembly);
             json.WriteString("taskType", typeName);
             json.WriteString("workingDirectory", _directory);
-            json.WriteString("projectFile", node.Location.File);
-            json.WriteNumber("lineNumber", node.Location.Line);
-            json.WriteNumber("columnNumber", node.Location.Column);
-            json.WriteStartObject("environment");
-            foreach (string name in SortedKeys(_environment))
+            if (!hosted)
             {
-                json.WriteString(name, _environment[name]);
-            }
+                json.WriteString("projectFile", node.Location.File);
+                json.WriteNumber("lineNumber", node.Location.Line);
+                json.WriteNumber("columnNumber", node.Location.Column);
+                json.WriteStartObject("environment");
+                foreach (string name in SortedKeys(_environment))
+                {
+                    json.WriteString(name, _environment[name]);
+                }
 
-            json.WriteEndObject();
+                json.WriteEndObject();
+            }
             json.WriteStartObject("parameters");
             foreach (string name in SortedKeys(expressions))
             {
+                if (footprintOnly && !name.Equals("DeclaredInputs", StringComparison.OrdinalIgnoreCase) &&
+                    !name.Equals("DeclaredOutputs", StringComparison.OrdinalIgnoreCase) &&
+                    !name.Equals("DeclaredOutputTrees", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 json.WritePropertyName(name);
                 (string expression, ElementLocation location) = expressions[name];
                 json.WriteStartObject();
@@ -391,7 +520,7 @@ internal sealed class HardenedActionGraph
                     json.WriteStartArray();
                     foreach (TaskItem item in items)
                     {
-                        WriteItem(json, item);
+                        WriteItem(json, item, hosted);
                     }
 
                     json.WriteEndArray();
@@ -404,8 +533,7 @@ internal sealed class HardenedActionGraph
             json.WriteEndObject();
         }
 
-        _actions.Add(new(stream.ToArray(), [.. inputs, taskAssembly], outputs, taskAssembly, typeName, [.. trees], requiredProducers));
-        return true;
+        return stream.ToArray();
     }
 
     internal Publication PreparePublication()
@@ -510,35 +638,36 @@ internal sealed class HardenedActionGraph
         {
             ActionInvocation action = _actions[i];
             using SHA256 hash = SHA256.Create();
-            string digest = BitConverter.ToString(hash.ComputeHash(action.Contents)).Replace("-", "").ToLowerInvariant();
-            string manifest = Path.Combine(manifestDirectory, $"{i}-{digest}.json");
-            manifests.Add((manifest, action.Contents));
-            bool native = !producers.ContainsKey(action.Assembly) && action.Trees.Length == 0 &&
-                _nativeCatalog?.Supports(action.TaskType, action.Assembly, producers) == true;
+            string Digest(byte[] bytes) => BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+            string? manifest = null;
+            if (action.Contents is { } invocation)
+            {
+                string digest = Digest(invocation);
+                manifest = Path.Combine(manifestDirectory, action.ToolArguments is null ? $"{i}-{digest}.json" :
+                    digest + action.ManifestExtension);
+                manifests.Add((manifest, invocation));
+            }
+
             List<string> inputs = [.. action.ContentInputs(producers)];
             HashSet<string> tools = new(FileUtilities.PathComparer);
-            if (native)
-            {
-                tools.Add(_nativeHost);
-                tools.Add(_nativeHost + ".json");
-            }
-            else
+            if (action.ToolArguments is null)
             {
                 tools.Add(_host);
                 tools.Add(_dotnet);
                 AddToolDirectory(tools, Path.GetDirectoryName(_host)!, toolDirectories);
-            }
-            if (!producers.ContainsKey(action.Assembly))
-            {
-                AddToolDirectory(tools, Path.GetDirectoryName(action.Assembly)!, toolDirectories);
+                if (!producers.ContainsKey(action.Assembly))
+                {
+                    AddToolDirectory(tools, Path.GetDirectoryName(action.Assembly)!, toolDirectories);
+                }
             }
             List<string> sortedTools = [.. tools];
             sortedTools.Sort(StringComparer.Ordinal);
             string? policy = null;
             if (_readSandbox is not null)
             {
-                policy = manifest + ".landlock";
-                manifests.Add((policy, _readSandbox.Policy(inputs, sortedTools, manifest, native ? _nativeHost : _dotnet)));
+                byte[] contents = _readSandbox.Policy(inputs, sortedTools, manifest, action.Executable ?? _dotnet);
+                policy = Path.Combine(manifestDirectory, Digest(contents) + ".landlock");
+                manifests.Add((policy, contents));
                 tools.Add(_readSandbox.Launcher);
                 foreach (string image in _readSandbox.ImageFiles)
                 {
@@ -550,7 +679,7 @@ internal sealed class HardenedActionGraph
                 sortedTools.Sort(StringComparer.Ordinal);
             }
 
-            planned[i] = new(action, manifest, native, inputs, sortedTools, policy);
+            planned[i] = new(action, manifest, inputs, sortedTools, policy);
         }
 
         return IsBuildXL ? PrepareBuildXL(planned, producers, manifests) : PrepareNinja(planned, manifests);
@@ -575,40 +704,72 @@ internal sealed class HardenedActionGraph
             ActionInvocation action = plan.Action;
             string rule = "action_" + i.ToString(CultureInfo.InvariantCulture);
             ninja.Append("rule ").Append(rule).Append("\n  command = ");
+            if (action.ToolArguments is not null)
+            {
+                ninja.Append("cd ").Append(Command(action.WorkingDirectory!)).Append(" && env -i --");
+                foreach (string variable in SortedKeys(_environment))
+                {
+                    ninja.Append(' ').Append(Command(variable + "=" + _environment[variable]));
+                }
+                foreach (KeyValuePair<string, string> variable in action.Environment ?? [])
+                {
+                    ninja.Append(' ').Append(Command(variable.Key + "=" + variable.Value));
+                }
+                ninja.Append(' ');
+            }
             if (plan.Policy is not null)
             {
-                ninja.Append(Command(_readSandbox!.Launcher)).Append(" --policy ")
-                    .Append(Command(plan.Policy)).Append(" -- ");
+                ninja.Append(Command(_readSandbox!.Launcher)).Append(" --policy ").Append(Command(plan.Policy));
+                if (action.ToolArguments is not null)
+                {
+                    foreach (string output in action.Outputs)
+                    {
+                        ninja.Append(" --output ").Append(Command(output));
+                    }
+                }
+                ninja.Append(" -- ");
             }
-            if (plan.Native)
+            if (action.ToolArguments is { } toolArguments)
             {
-                ninja.Append(Command(_nativeHost));
+                ninja.Append(Command(action.Executable ?? _dotnet));
+                foreach (string argument in toolArguments)
+                {
+                    ninja.Append(' ').Append(Command(argument));
+                }
+                if (plan.Manifest is not null)
+                {
+                    ninja.Append(' ').Append(Command("@" + plan.Manifest));
+                }
             }
             else
             {
-                ninja.Append(Command(_dotnet)).Append(' ').Append(Command(_host));
+                ninja.Append(Command(_dotnet)).Append(' ').Append(Command(_host))
+                    .Append(action.WriteDyndep ? " --write-dyndep " : " --invocation ").Append(Command(plan.Manifest!));
             }
-            ninja.Append(" --invocation ").Append(Command(plan.Manifest)).Append('\n');
-            ninja.Append("build");
+            ninja.Append("\nbuild");
             AppendPaths(ninja, action.Outputs);
             ninja.Append(": ").Append(rule);
             AppendPaths(ninja, plan.Inputs);
-            ninja.Append(" | ").Append(EscapePath(plan.Manifest));
-            AppendPaths(ninja, plan.Tools);
+            List<string> implicitInputs = plan.Manifest is null ? plan.Tools : [plan.Manifest, .. plan.Tools];
+            if (implicitInputs.Count != 0)
+            {
+                ninja.Append(" |");
+                AppendPaths(ninja, implicitInputs);
+            }
             ninja.Append("\n\n");
             foreach (TreeOutput tree in action.Trees)
             {
-                treeManifests.Add(plan.Manifest);
+                treeManifests.Add(plan.Manifest!);
                 string treeRule = rule + "_tree";
                 ninja.Append("rule ").Append(treeRule).Append("\n  command = ")
                     .Append(Command(_dotnet)).Append(' ').Append(Command(_host))
-                    .Append(" --materialize-tree ").Append(Command(plan.Manifest)).Append(' ')
+                    .Append(" --materialize-tree ").Append(Command(plan.Manifest!)).Append(' ')
                     .Append(Command(tree.Root)).Append("\n  restat = 1\nbuild");
                 AppendPaths(ninja, [tree.Receipt]);
                 ninja.Append(": ").Append(treeRule);
                 AppendPaths(ninja, [tree.Archive]);
                 ninja.Append(" |");
-                AppendPaths(ninja, [tree.Dyndep, plan.Manifest, .. plan.Tools]);
+                AppendPaths(ninja, [tree.Dyndep, plan.Manifest!, .. plan.Tools]);
                 ninja.Append("\n  dyndep = ").Append(EscapePath(tree.Dyndep)).Append("\n\n");
                 allOutputs.Add(tree.Receipt);
             }
@@ -657,24 +818,12 @@ internal sealed class HardenedActionGraph
         StringBuilder spec = new("import {Cmd, Transformer} from \"Sdk.Transformers\";\n\n");
         HashSet<string> outputDirectories = new(FileUtilities.PathComparer);
         Dictionary<string, string> toolSets = new(StringComparer.Ordinal);
-        bool managed = false;
-        bool native = false;
-        foreach (PlannedAction plan in planned)
-        {
-            managed |= !plan.Native;
-            native |= plan.Native;
-        }
-
-        if (managed)
+        if (planned.Length != 0)
         {
             spec.Append("const runtime = Transformer.sealSourceDirectory(").Append(PathLiteral('d', DotNetRoot()))
                 .Append(", Transformer.SealSourceDirectoryOption.allDirectories);\n");
-            AppendTool(spec, "managedHost", _dotnet);
-        }
-
-        if (native)
-        {
-            AppendTool(spec, "nativeHost", _nativeHost);
+            spec.Append("const managedHost: Transformer.ToolDefinition = {exe: ")
+                .Append(PathLiteral('f', _dotnet)).Append(", dependsOnCurrentHostOSDirectories: true};\n");
         }
 
         spec.Append('\n');
@@ -682,10 +831,22 @@ internal sealed class HardenedActionGraph
         {
             PlannedAction plan = planned[i];
             ActionInvocation action = plan.Action;
-            string toolSet = ToolSet(spec, plan.Tools, i, producers, toolSets);
-            List<string> arguments = plan.Native ? [] : [_host];
-            arguments.AddRange(["--invocation", plan.Manifest, "--direct-publication"]);
-            List<string> dependencies = [toolSet, PathLiteral('f', plan.Manifest)];
+            List<string> arguments;
+            List<string> dependencies = plan.Manifest is null ? [] : [PathLiteral('f', plan.Manifest)];
+            string tool = "managedHost";
+            if (action.ToolArguments is { } toolArguments)
+            {
+                arguments = plan.Manifest is null ? [.. toolArguments] : [.. toolArguments, "@" + plan.Manifest];
+                if (action.Executable is { } executable && !FileUtilities.PathsEqual(executable, _dotnet))
+                {
+                    tool = $"{{exe: {Reference(executable, i, producers)}, dependsOnCurrentHostOSDirectories: true}}";
+                }
+            }
+            else
+            {
+                dependencies.Add(ToolSet(spec, plan.Tools, i, producers, toolSets));
+                arguments = [_host, action.WriteDyndep ? "--write-dyndep" : "--invocation", plan.Manifest!, "--direct-publication"];
+            }
             foreach (string input in plan.Inputs)
             {
                 dependencies.Add(Reference(input, i, producers));
@@ -699,17 +860,17 @@ internal sealed class HardenedActionGraph
             }
 
             string name = "a" + i.ToString(CultureInfo.InvariantCulture);
-            AppendPip(spec, name, plan.Native ? "nativeHost" : "managedHost",
-                $"{TaskName(action.TaskType)} {action.Outputs[0]}", arguments, !plan.Native, dependencies, outputs);
+            AppendPip(spec, name, $"{(action.WriteDyndep ? "Index" : ActionName(action))} {action.Outputs[0]}", arguments,
+                dependencies, outputs, action.WorkingDirectory, tool, action.Environment);
             for (int t = 0; t < action.Trees.Length; t++)
             {
                 TreeOutput tree = action.Trees[t];
                 outputDirectories.Add(Path.GetDirectoryName(tree.Root)!);
                 outputDirectories.Add(Path.GetDirectoryName(tree.Receipt)!);
-                AppendPip(spec, name + "_tree" + t.ToString(CultureInfo.InvariantCulture), "managedHost",
-                    $"Materialize {tree.Root}",
-                    [_host, "--materialize-tree", plan.Manifest, tree.Root, "--direct-publication"], true,
-                    [toolSet, PathLiteral('f', plan.Manifest), $"{name}.getOutputFile({PathLiteral('p', tree.Archive)})"],
+                AppendPip(spec, name + "_tree" + t.ToString(CultureInfo.InvariantCulture), $"Materialize {tree.Root}",
+                    [_host, "--materialize-tree", plan.Manifest!, tree.Root, "--direct-publication"],
+                    [ToolSet(spec, plan.Tools, i, producers, toolSets), PathLiteral('f', plan.Manifest!),
+                        Reference(tree.Archive, i + 1, producers), $"{name}.getOutputFile({PathLiteral('p', tree.Dyndep)})"],
                     [PathLiteral('p', tree.Receipt), $"{{directory: {PathLiteral('d', tree.Root)}, kind: \"exclusive\"}}"]);
             }
         }
@@ -747,10 +908,6 @@ internal sealed class HardenedActionGraph
         return new Publication(_destination, [(specPath, spec.ToString()), (_destination, config.ToString())], manifests);
     }
 
-    private void AppendTool(StringBuilder spec, string name, string executable)
-        => spec.Append("const ").Append(name).Append(": Transformer.ToolDefinition = {exe: ")
-            .Append(PathLiteral('f', executable)).Append(", dependsOnCurrentHostOSDirectories: true};\n");
-
     private string ToolSet(StringBuilder spec, List<string> tools, int consumer, Dictionary<string, int> producers,
         Dictionary<string, string> toolSets)
     {
@@ -771,8 +928,9 @@ internal sealed class HardenedActionGraph
         return "..." + name;
     }
 
-    private void AppendPip(StringBuilder spec, string name, string tool, string description, List<string> arguments,
-        bool managed, List<string> dependencies, List<string> outputs)
+    private void AppendPip(StringBuilder spec, string name, string description, List<string> arguments,
+        List<string> dependencies, List<string> outputs, string? workingDirectory = null, string tool = "managedHost",
+        KeyValuePair<string, string>[]? environment = null)
     {
         spec.Append("const ").Append(name).Append(" = Transformer.execute({\n    tool: ").Append(tool)
             .Append(",\n    description: ").Append(StringLiteral(description)).Append(",\n    arguments: [");
@@ -781,13 +939,26 @@ internal sealed class HardenedActionGraph
             spec.Append(i == 0 ? "" : ", ").Append("Cmd.argument(").Append(StringLiteral(arguments[i])).Append(')');
         }
 
-        spec.Append("],\n    workingDirectory: ").Append(PathLiteral('d', _directory)).Append(",\n    dependencies: [");
-        if (managed)
+        if (workingDirectory is not null && (_environment.Count != 0 || environment is { Length: > 0 }))
         {
-            spec.Append("runtime, ");
+            spec.Append("],\n    environmentVariables: [");
+            foreach (string variable in SortedKeys(_environment))
+            {
+                if (variable is not ("TMPDIR" or "TEMP" or "TMP"))
+                {
+                    spec.Append("{name: ").Append(StringLiteral(variable)).Append(", value: ")
+                        .Append(StringLiteral(_environment[variable])).Append("}, ");
+                }
+            }
+            foreach (KeyValuePair<string, string> variable in environment ?? [])
+            {
+                spec.Append("{name: ").Append(StringLiteral(variable.Key)).Append(", value: ")
+                    .Append(StringLiteral(variable.Value)).Append("}, ");
+            }
         }
-
-        spec.Append(string.Join(", ", dependencies)).Append("],\n    outputs: [").Append(string.Join(", ", outputs))
+        spec.Append("],\n    workingDirectory: ").Append(PathLiteral('d', workingDirectory ?? _directory))
+            .Append(",\n    dependencies: [runtime, ").Append(string.Join(", ", dependencies))
+            .Append("],\n    outputs: [").Append(string.Join(", ", outputs))
             .Append("],\n    tempDirectory: Context.getTempDirectory(").Append(StringLiteral(name)).Append("),\n});\n\n");
     }
 
@@ -816,6 +987,19 @@ internal sealed class HardenedActionGraph
 
     private static string TaskName(string taskType)
         => taskType.Substring(taskType.LastIndexOf('.') + 1);
+
+    // Names a direct process by its managed entry point, such as csc or illink, or else its executable.
+    private static string ActionName(ActionInvocation action)
+    {
+        if (action.Executable is null)
+        {
+            return TaskName(action.TaskType);
+        }
+
+        string? entryPoint = action.ToolArguments!.FirstOrDefault(argument =>
+            Path.IsPathFullyQualified(argument) && argument.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
+        return Path.GetFileNameWithoutExtension(entryPoint ?? action.Executable);
+    }
 
     private string PathLiteral(char kind, string path)
     {
@@ -923,7 +1107,7 @@ internal sealed class HardenedActionGraph
         }
     }
 
-    private static void WriteItem(Utf8JsonWriter json, ITaskItem item)
+    private static void WriteItem(Utf8JsonWriter json, ITaskItem item, bool hosted)
     {
         json.WriteStartObject();
         json.WriteString("itemSpec", item.ItemSpec);
@@ -935,7 +1119,13 @@ internal sealed class HardenedActionGraph
             names.Add(name);
         }
 
-        names.Sort(StringComparer.Ordinal);
+        // The legacy host reconstructs TaskItem ordering. Hosted tools observe JSON order
+        // directly, including when emitting named attribute arguments.
+        if (!hosted)
+        {
+            names.Sort(StringComparer.Ordinal);
+        }
+
         foreach (string name in names)
         {
             json.WriteString(name, (string)metadata[name]!);
@@ -1050,17 +1240,25 @@ internal sealed class HardenedActionGraph
 
     private sealed record TreeOutput(string Root, string Archive, string Dyndep, string Receipt);
 
-    private sealed record PlannedAction(ActionInvocation Action, string Manifest, bool Native, List<string> Inputs,
+    private sealed record PlannedAction(ActionInvocation Action, string? Manifest, List<string> Inputs,
         List<string> Tools, string? Policy);
 
-    private sealed record ActionInvocation(byte[] Contents, string[] Inputs, string[] Outputs, string Assembly, string TaskType, TreeOutput[] Trees,
-        HashSet<string> RequiredProducers)
+    // Direct processes have ToolArguments; Executable defaults to the managed host and Contents to no response file.
+    private sealed record ActionInvocation(byte[]? Contents, string[] Inputs, string[] Outputs, string Assembly, string TaskType, TreeOutput[] Trees,
+        HashSet<string> RequiredProducers, IReadOnlyList<string>? ToolArguments = null, string? WorkingDirectory = null,
+        bool WriteDyndep = false, string ManifestExtension = ".json", string? Executable = null,
+        KeyValuePair<string, string>[]? Environment = null)
     {
         internal IEnumerable<string> ContentInputs(IReadOnlyDictionary<string, int> producers)
         {
             foreach (string input in Inputs)
             {
                 yield return input;
+            }
+
+            if (ToolArguments is not null || WriteDyndep)
+            {
+                yield break;
             }
 
             string manifest = Path.ChangeExtension(Assembly, ".deps.json");

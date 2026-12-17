@@ -40,10 +40,11 @@ internal sealed class GeneratedSourceTree
         }
     }
 
+    // Executed tasks keep the legacy sandboxed compiler profile; graph-lowered processes only have index manifests.
     internal static GeneratedSourceTree[] Read(Type taskType, Dictionary<string, object> parameters)
-        => Read(taskType.FullName!, parameters);
+        => Read(taskType.FullName!, parameters, "Microsoft.CodeAnalysis.BuildTasks.CompileManaged");
 
-    internal static GeneratedSourceTree[] ReadForCleanup(TaskInvocation invocation)
+    internal static GeneratedSourceTree[] Read(TaskInvocation invocation)
     {
         Dictionary<string, object> parameters = new(MSBuildNameIgnoreCaseComparer.Default);
         foreach (KeyValuePair<string, JsonElement> parameter in invocation.Parameters)
@@ -59,10 +60,10 @@ internal sealed class GeneratedSourceTree
 
         Require(parameters.ContainsKey("DeclaredInputs") && parameters.ContainsKey("DeclaredOutputs") &&
             parameters.ContainsKey("DeclaredOutputTrees"), invocation.TaskType);
-        return Read(invocation.TaskType, parameters);
+        return Read(invocation.TaskType, parameters, "GenBuild.Tasks.DeclaredExec");
     }
 
-    private static GeneratedSourceTree[] Read(string taskType, Dictionary<string, object> parameters)
+    private static GeneratedSourceTree[] Read(string taskType, Dictionary<string, object> parameters, string treeTaskType)
     {
         if (!parameters.TryGetValue("DeclaredOutputTrees", out object? value))
         {
@@ -71,8 +72,7 @@ internal sealed class GeneratedSourceTree
 
         Require(value is ITaskItem[], taskType);
         ITaskItem[] items = (ITaskItem[])value;
-        Require(items.Length == 0 || (items.Length == 1 &&
-            taskType == "Microsoft.CodeAnalysis.BuildTasks.CompileManaged"), taskType);
+        Require(items.Length == 0 || (items.Length == 1 && taskType == treeTaskType), taskType);
         GeneratedSourceTree[] trees = new GeneratedSourceTree[items.Length];
         for (int i = 0; i < items.Length; i++)
         {
@@ -101,7 +101,7 @@ internal sealed class GeneratedSourceTree
         return trees;
     }
 
-    internal void WriteDyndep(TaskEnvironment? environment = null)
+    internal void WriteDyndep(TaskEnvironment? environment = null, bool direct = false)
     {
         using ZipArchive archive = ZipFile.OpenRead(environment is null ? Archive : environment.GetOutputPath(Archive).Value);
         string[] files = Entries(archive).Keys.OrderBy(name => name, StringComparer.Ordinal).ToArray();
@@ -113,7 +113,8 @@ internal sealed class GeneratedSourceTree
         }
 
         text.Append(": dyndep\n");
-        WriteAtomic(environment is null ? Dyndep : environment.GetOutputPath(Dyndep).Value, Encoding.UTF8.GetBytes(text.ToString()));
+        using MemoryStream stream = new(Encoding.UTF8.GetBytes(text.ToString()), writable: false);
+        Write(environment is null ? Dyndep : environment.GetOutputPath(Dyndep).Value, stream, direct);
     }
 
     internal void Materialize(bool direct = false)
@@ -372,12 +373,6 @@ internal sealed class GeneratedSourceTree
 
             path = Path.GetDirectoryName(path)!;
         }
-    }
-
-    private static void WriteAtomic(string path, byte[] bytes)
-    {
-        using MemoryStream stream = new(bytes, writable: false);
-        Write(path, stream, direct: false);
     }
 
     private static void Write(string path, Stream source, bool direct)

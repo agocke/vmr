@@ -3,7 +3,6 @@
 
 #nullable disable
 
-using Microsoft.Build.Framework;
 
 namespace Microsoft.NET.Build.Tasks
 {
@@ -21,7 +20,7 @@ namespace Microsoft.NET.Build.Tasks
 
         public string PackageRuntimeIdentifier { get; set; }
 
-        public static RuntimePackAssetInfo FromItem(ITaskItem item)
+        public static RuntimePackAssetInfo FromItem(DepsItem item)
         {
             var assetInfo = new RuntimePackAssetInfo
             {

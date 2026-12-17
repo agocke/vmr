@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Hosted tools for the runtime's genbuild actions, compiled from the owners' shared task cores. -->
+  <PropertyGroup>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <DefineConstants>$(DefineConstants);GENBUILD</DefineConstants>
+    <!-- Owner sources predate nullable annotations; the tool parts opt in per file. -->
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <_ILLinkTasks>$(MSBuildThisFileDirectory)../../src/runtime/src/tools/illink/src/ILLink.Tasks/</_ILLinkTasks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../tool-host/GenBuild.ToolHost.csproj" Private="false" />
+    <Compile Include="$(_ILLinkTasks)CombineLinkerXmlFiles.cs;$(_ILLinkTasks)CreateRuntimeRootDescriptorFile.cs" />
+  </ItemGroup>
+</Project>

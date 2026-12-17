@@ -914,6 +914,11 @@ internal sealed class HardenedTargetValidator
                 _declaredIOFootprints[footprintCount] is { InputPaths.Count: 0, OutputPaths.Count: 0 };
         }
 
+        if (zeroIO && ReferenceEquals(taskDescriptor, HardenedTaskDescriptor.DeclaredExec))
+        {
+            ReportUnsupported(task.Location, "DeclaredExec without DeclaredOutputs", "action graph construction");
+        }
+
         taskControlState = ValueState.Combine(taskControlState, declaredIOState);
         bool isConstructionMSBuild = isMSBuild &&
             classification == HardenedTaskClassification.Unaudited &&

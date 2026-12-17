@@ -1,11 +1,13 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+#if !GENBUILD
 using Microsoft.Build.Framework;
+using Microsoft.DotNet.Build.Tasks;
+#endif
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.DotNet.Build.Tasks;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -16,8 +18,9 @@ namespace Microsoft.DotNet.GenFacades;
 /// <summary>
 /// The class generates an NotSupportedAssembly from the reference sources.
 /// </summary>
+#if !GENBUILD
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
-public class NotSupportedAssemblyGenerator : RoslynBuildTask
+public partial class NotSupportedAssemblyGenerator : RoslynBuildTask
 {
     [Required]
     public ITaskItem[] SourceFiles { get; set; }
@@ -89,6 +92,18 @@ public class NotSupportedAssemblyGenerator : RoslynBuildTask
         }
     }
 
+    private partial void LogError(string message) => Log.LogError(message);
+
+    private partial void LogException(Exception exception) => Log.LogErrorFromException(exception, false);
+}
+#endif
+
+public partial class NotSupportedAssemblyGenerator
+{
+    private partial void LogError(string message);
+
+    private partial void LogException(Exception exception);
+
     private void GenerateNotSupportedAssemblyForSourceFile(
         string sourceFile,
         string outputPath,
@@ -101,14 +116,14 @@ public class NotSupportedAssemblyGenerator : RoslynBuildTask
             LanguageVersion languageVersion = LanguageVersion.Default;
             if (!String.IsNullOrEmpty(LangVersion) && !LanguageVersionFacts.TryParse(LangVersion, out languageVersion))
             {
-                Log.LogError($"Invalid LangVersion value '{LangVersion}'");
+                LogError($"Invalid LangVersion value '{LangVersion}'");
                 return;
             }
             syntaxTree = CSharpSyntaxTree.ParseText(File.ReadAllText(sourceFile), new CSharpParseOptions(languageVersion));
         }
         catch (Exception ex)
         {
-            Log.LogErrorFromException(ex, false);
+            LogException(ex);
             return;
         }
 

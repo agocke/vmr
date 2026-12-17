@@ -1,0 +1,9 @@
+<Project>
+  <!-- Use the same staged assemblies for compilation and for the declared runfiles of the
+       actions that read assets files (WriteDepsFile, WriteRuntimeConfig). -->
+  <ItemGroup>
+    <_SdkToolsAssembly Include="Microsoft.Extensions.DependencyModel;Microsoft.NET.HostModel;Newtonsoft.Json" />
+    <_SdkToolsAssembly Include="NuGet.Common;NuGet.Configuration;NuGet.DependencyResolver.Core;NuGet.Frameworks;NuGet.LibraryModel" />
+    <_SdkToolsAssembly Include="NuGet.Packaging;NuGet.ProjectModel;NuGet.Protocol;NuGet.Versioning" />
+  </ItemGroup>
+</Project>

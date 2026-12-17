@@ -644,7 +644,8 @@ namespace Microsoft.Build.Execution
             bool exactMatchRequired,
             LoggingContext loggingContext,
             out AssemblyLoadInfo assembly,
-            out string typeName)
+            out string typeName,
+            out bool hosted)
         {
             RegisteredTaskIdentity identity = new(taskName, taskIdentityParameters);
             if (_overriddenTasks.TryGetValue(taskName, out List<RegisteredTaskRecord> overrides))
@@ -653,14 +654,14 @@ namespace Microsoft.Build.Execution
                 {
                     if (RegisteredTaskIdentity.RegisteredTaskIdentityComparer.IsPartialMatch(identity, record.TaskIdentity))
                     {
-                        return GetActionRegistration(taskName, record, out assembly, out typeName);
+                        return GetActionRegistration(taskName, record, out assembly, out typeName, out hosted);
                     }
                 }
             }
 
             if (_toolset is not null &&
                 _toolset.GetOverrideTaskRegistry(loggingContext, RootElementCache).TryGetRegisteredTaskForAction(
-                    taskName, taskIdentityParameters, exactMatchRequired, loggingContext, out assembly, out typeName))
+                    taskName, taskIdentityParameters, exactMatchRequired, loggingContext, out assembly, out typeName, out hosted))
             {
                 return true;
             }
@@ -671,27 +672,40 @@ namespace Microsoft.Build.Execution
                 {
                     if (RegisteredTaskIdentity.RegisteredTaskIdentityComparer.IsPartialMatch(identity, record.TaskIdentity))
                     {
-                        return GetActionRegistration(taskName, record, out assembly, out typeName);
+                        return GetActionRegistration(taskName, record, out assembly, out typeName, out hosted);
                     }
                 }
             }
 
             if (_toolset is not null &&
                 _toolset.GetTaskRegistry(loggingContext, RootElementCache).TryGetRegisteredTaskForAction(
-                    taskName, taskIdentityParameters, exactMatchRequired, loggingContext, out assembly, out typeName))
+                    taskName, taskIdentityParameters, exactMatchRequired, loggingContext, out assembly, out typeName, out hosted))
             {
                 return true;
             }
 
             assembly = null;
             typeName = null;
+            hosted = false;
             return false;
         }
 
         private static bool GetActionRegistration(
-            string taskName, RegisteredTaskRecord record, out AssemblyLoadInfo assembly, out string typeName)
+            string taskName, RegisteredTaskRecord record, out AssemblyLoadInfo assembly, out string typeName, out bool hosted)
         {
             typeName = taskName.Length > record.TaskIdentity.Name.Length ? taskName : record.TaskIdentity.Name;
+            // HostedTool is a graph-only registration, not a factory to load during construction.
+            hosted = record.TaskFactoryAttributeName.Equals("HostedTool", StringComparison.OrdinalIgnoreCase);
+            if (hosted)
+            {
+                assembly = record.TaskFactoryParameters.IsEmpty &&
+                    string.IsNullOrEmpty(record.ParameterGroupAndTaskBody.InlineTaskXmlBody) &&
+                    record.ParameterGroupAndTaskBody.UsingTaskParameters.Count == 0
+                        ? record.TaskFactoryAssemblyLoadInfo
+                        : null;
+                return true;
+            }
+
             assembly = IsAssemblyTaskFactory(record) &&
                 string.IsNullOrEmpty(record.TaskFactoryParameters.Runtime) &&
                 string.IsNullOrEmpty(record.TaskFactoryParameters.Architecture)

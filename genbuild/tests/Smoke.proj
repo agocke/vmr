@@ -5,6 +5,7 @@
     <GenBuildTestHost Condition="'$(GenBuildTestHost)' == ''">$(DOTNET_HOST_PATH)</GenBuildTestHost>
     <_TestDirectory>$(MSBuildThisFileDirectory)../../artifacts/obj/genbuild-smoke/$([System.Guid]::NewGuid())/with spaces/</_TestDirectory>
     <_App>&quot;$(GenBuildTestHost)&quot; &quot;$(GenBuildApp)&quot;</_App>
+    <_App Condition="'$(OS)' != 'Windows_NT'">env DOTNET_HOST_PATH=&quot;$(GenBuildTestHost)&quot; $(_App)</_App>
     <!-- The interposing sandbox works whether or not the BuildXL package deploys its eBPF runner. -->
     <GenBuildBxlArguments Condition="'$(GenBuildBxlArguments)' == ''">/server- /enableLinuxEBPFSandbox- /logOutput:FullOutputOnError</GenBuildBxlArguments>
     <_AppDirectory>$([System.IO.Path]::GetDirectoryName('$(GenBuildApp)'))</_AppDirectory>
@@ -114,23 +115,114 @@
     <MakeDir Directories="$(_TestDirectory)" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)Action.proj" DestinationFolder="$(_TestDirectory)" />
     <Exec Command="$(_App) build &quot;$(_TestDirectory)Action.proj&quot; -bl:&quot;$(_TestDirectory)graph-{}.binlog&quot;" />
-    <Error Condition="Exists('$(_TestDirectory)action.txt')" Text="Graph construction must not execute actions." />
+    <Error Condition="Exists('$(_TestDirectory)action.txt') or Exists('$(_TestDirectory)out/empty.txt')" Text="Graph construction must not execute actions." />
     <Error Condition="!Exists('$(_TestDirectory)obj/genbuild/config.dsc') or Exists('$(_TestDirectory)obj/genbuild/build.ninja')" Text="Graph construction did not emit only the default BuildXL configuration." />
+    <PropertyGroup>
+      <_FileGraph>$([System.IO.File]::ReadAllText('$(_TestDirectory)obj/genbuild/config.dsc.actions/graph.dsc'))</_FileGraph>
+    </PropertyGroup>
+    <Error Condition="!$(_FileGraph.Contains('GenBuild.FileTools.dll')) or !$(_FileGraph.Contains('GenBuild.ToolHost.dll')) or
+                      $(_FileGraph.Contains('MSBuild.ActionTaskHost')) or $(_FileGraph.Contains('Microsoft.Build.Tasks.Core.dll'))"
+           Text="Built-in file actions must depend on the hosted file tools, not MSBuild." />
     <Exec WorkingDirectory="$(_TestDirectory)" Command="bxl /c:obj/genbuild/config.dsc $(GenBuildBxlArguments)" />
-    <ReadLinesFromFile File="$(_TestDirectory)action.txt">
+    <ReadLinesFromFile File="$(_TestDirectory)out/first.txt">
       <Output TaskParameter="Lines" ItemName="_ActionContents" />
     </ReadLinesFromFile>
-    <Error Condition="'@(_ActionContents)' != 'executed outside MSBuild'" Text="BuildXL did not run the independent action host with the expected contents." />
-    <Delete Files="$(_TestDirectory)action.txt" />
+    <Error Condition="'@(_ActionContents)' != 'executed outside MSBuild'" Text="BuildXL did not copy the hosted writer's output." />
+    <Error Condition="$([System.IO.File]::ReadAllBytes('$(_TestDirectory)out/empty.txt').Length) != '0'"
+           Text="WriteText must not add a BOM or newline to an empty string." />
+    <Delete Files="$(_TestDirectory)action.txt;$(_TestDirectory)out/first.txt;$(_TestDirectory)out/second.txt;$(_TestDirectory)out/empty.txt" />
     <Exec Command="$(_App) build &quot;$(_TestDirectory)Action.proj&quot; --backend ninja" />
     <Error Condition="!Exists('$(_TestDirectory)obj/genbuild/build.ninja') or Exists('$(_TestDirectory)action.txt')" Text="Graph construction did not emit the Ninja file without executing actions." />
     <Exec WorkingDirectory="$(_TestDirectory)" Command="ninja -f obj/genbuild/build.ninja" />
-    <ReadLinesFromFile File="$(_TestDirectory)action.txt">
+    <ReadLinesFromFile File="$(_TestDirectory)out/second.txt">
       <Output TaskParameter="Lines" ItemName="_NinjaActionContents" />
     </ReadLinesFromFile>
-    <Error Condition="'@(_NinjaActionContents)' != 'executed outside MSBuild'" Text="Ninja did not run the independent action host with the expected contents." />
+    <Error Condition="'@(_NinjaActionContents)' != 'executed outside MSBuild'" Text="Ninja did not copy the hosted writer's output." />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)Action.proj&quot; --backend ninja -p:UseProjectRegistration=true -p:MSBuildEmitActionGraph=&quot;$(_TestDirectory)override.ninja&quot;" />
+    <PropertyGroup>
+      <_OverrideGraph>$([System.IO.File]::ReadAllText('$(_TestDirectory)override.ninja'))</_OverrideGraph>
+    </PropertyGroup>
+    <Error Condition="!$(_OverrideGraph.Contains('--invocation')) or !$(_OverrideGraph.Contains('GenBuild.ToolHost.dll'))"
+           Text="A project registration must supersede just the corresponding hosted toolset default." />
+    <Exec WorkingDirectory="$(_TestDirectory)" Command="ninja -f override.ninja" />
+    <ItemGroup>
+      <_FileMismatch Include="WritePath;SecondCopy" />
+    </ItemGroup>
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)Action.proj&quot; --backend ninja -p:%(_FileMismatch.Identity)=undeclared.txt -p:MSBuildEmitActionGraph=&quot;$(_TestDirectory)%(_FileMismatch.Identity).ninja&quot;" />
+    <Delete Files="$(_TestDirectory)action.txt;$(_TestDirectory)out/first.txt;$(_TestDirectory)out/second.txt" />
+    <Exec WorkingDirectory="$(_TestDirectory)" Command="ninja -f %(_FileMismatch.Identity).ninja"
+          IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" ItemName="_FileMismatchExit" />
+    </Exec>
+    <Error Condition="@(_FileMismatchExit->AnyHaveMetadataValue('Identity', '0')) or Exists('$(_TestDirectory)undeclared.txt') or Exists('$(_TestDirectory)out/first.txt')"
+           Text="The file tools must reject mismatched declarations before writing any part of an action." />
   </Target>
-  <Target Name="Test" DependsOnTargets="TestGraphBackends">
+  <Target Name="TestHostedTool">
+    <PropertyGroup>
+      <_HostedRoot>$([MSBuild]::NormalizeDirectory('$(_TestDirectory)', 'hosted'))</_HostedRoot>
+      <_HostedProject>&quot;$(_HostedRoot)HostedTool.csproj&quot; -p:MSBuildGraphRepositoryRoot=&quot;$(_HostedRoot)&quot;</_HostedProject>
+    </PropertyGroup>
+    <MakeDir Directories="$(_HostedRoot)" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)HostedTool.csproj;$(MSBuildThisFileDirectory)HostedTool.cs" DestinationFolder="$(_HostedRoot)" />
+    <WriteLinesToFile File="$(_HostedRoot)input file.txt" Lines="hello" Overwrite="true" />
+    <Exec Command="$(_App) restore $(_HostedProject)" />
+    <Exec Command="$(_App) build $(_HostedProject)" />
+    <Exec Command="$(_App) build $(_HostedProject) --backend ninja" />
+    <Error Condition="Exists('$(_HostedRoot)bin') or Exists('$(_HostedRoot)result.txt')"
+           Text="Construction must not require or run the future tool assembly." />
+    <Exec WorkingDirectory="$(_HostedRoot)" Command="bxl /c:obj/genbuild/config.dsc $(GenBuildBxlArguments)" />
+    <Error Condition="!$([System.IO.File]::ReadAllText('$(_HostedRoot)result.txt').Equals('a;b:one;two:HELLOHELLO'))"
+           Text="BuildXL did not bind the typed tool's scalar, item and metadata parameters." />
+    <Exec WorkingDirectory="$(_HostedRoot)" Command="ninja -f obj/genbuild/build.ninja -t clean" />
+    <Exec WorkingDirectory="$(_HostedRoot)" Command="ninja -f obj/genbuild/build.ninja" />
+    <Error Condition="!$([System.IO.File]::ReadAllText('$(_HostedRoot)result.txt').Equals('a;b:one;two:HELLOHELLO'))"
+           Text="Ninja did not produce the same hosted output." />
+    <WriteLinesToFile File="$(_HostedRoot)input file.txt" Lines="edited" Overwrite="true" />
+    <Exec WorkingDirectory="$(_HostedRoot)" Command="ninja -f obj/genbuild/build.ninja" />
+    <Error Condition="!$([System.IO.File]::ReadAllText('$(_HostedRoot)result.txt').Equals('a;b:one;two:EDITEDEDITED'))"
+           Text="Changing a hosted tool input must invalidate its action." />
+    <Exec Command="$(_App) build $(_HostedProject) --backend ninja -p:Copies=invalid" />
+    <Exec WorkingDirectory="$(_HostedRoot)" Command="ninja -f obj/genbuild/build.ninja" IgnoreExitCode="true"
+          IgnoreStandardErrorWarningFormat="true" ConsoleToMSBuild="true">
+      <Output TaskParameter="ExitCode" PropertyName="_HostedExitCode" />
+      <Output TaskParameter="ConsoleOutput" ItemName="_HostedErrors" />
+    </Exec>
+    <PropertyGroup>
+      <_HostedDiagnostics>@(_HostedErrors)</_HostedDiagnostics>
+    </PropertyGroup>
+    <Error Condition="'$(_HostedExitCode)' == '0' or !$(_HostedDiagnostics.Contains('Cannot bind'))"
+           Text="Invalid typed parameters must fail binding at execution, not graph construction." />
+  </Target>
+  <Target Name="TestDeclaredExec" Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
+    <PropertyGroup>
+      <_DeclaredExecRoot>$([MSBuild]::NormalizeDirectory('$(_TestDirectory)', 'declared exec'))</_DeclaredExecRoot>
+      <_DeclaredExecResult>$(_DeclaredExecRoot)out/result.txt</_DeclaredExecResult>
+      <_DeclaredExecExpected>two words|hello world|unset|response text</_DeclaredExecExpected>
+    </PropertyGroup>
+    <MakeDir Directories="$(_DeclaredExecRoot)" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)DeclaredExec.proj" DestinationFolder="$(_DeclaredExecRoot)" />
+    <MSBuild Projects="$(_DeclaredExecRoot)DeclaredExec.proj"
+             Properties="GenBuildTasksAssembly=$(_AppDirectory)/toolset/GenBuild.Tasks.dll" />
+    <Error Condition="!$([System.IO.File]::ReadAllText('$(_DeclaredExecResult)').Equals('$(_DeclaredExecExpected)'))"
+           Text="Ordinary MSBuild must run DeclaredExec with exact arguments, only declared variables and a response file." />
+    <Delete Files="$(_DeclaredExecResult)" />
+    <Exec Command="$(_App) build &quot;$(_DeclaredExecRoot)DeclaredExec.proj&quot;" />
+    <Error Condition="Exists('$(_DeclaredExecResult)')" Text="Graph construction must not run DeclaredExec." />
+    <PropertyGroup>
+      <_DeclaredExecGraph>$([System.IO.File]::ReadAllText('$(_DeclaredExecRoot)obj/genbuild/config.dsc.actions/graph.dsc'))</_DeclaredExecGraph>
+    </PropertyGroup>
+    <Error Condition="$(_DeclaredExecGraph.Contains('GenBuild.Tasks.dll')) or $(_DeclaredExecGraph.Contains('MSBuild.ActionTaskHost'))"
+           Text="DeclaredExec must lower to the process itself, not its task assembly or a task host." />
+    <Exec WorkingDirectory="$(_DeclaredExecRoot)" Command="bxl /c:obj/genbuild/config.dsc $(GenBuildBxlArguments)" />
+    <Error Condition="!$([System.IO.File]::ReadAllText('$(_DeclaredExecResult)').Equals('$(_DeclaredExecExpected)'))"
+           Text="BuildXL must run the same process as ordinary DeclaredExec." />
+    <Delete Files="$(_DeclaredExecResult)" />
+    <Exec Command="$(_App) build &quot;$(_DeclaredExecRoot)DeclaredExec.proj&quot; --backend ninja" />
+    <Exec WorkingDirectory="$(_DeclaredExecRoot)" Command="ninja -f obj/genbuild/build.ninja" />
+    <Error Condition="!$([System.IO.File]::ReadAllText('$(_DeclaredExecResult)').Equals('$(_DeclaredExecExpected)'))"
+           Text="Ninja must run the same process as ordinary DeclaredExec." />
+  </Target>
+  <Target Name="Test" DependsOnTargets="TestGraphBackends;TestHostedTool;TestDeclaredExec">
     <Error Condition="!Exists('$(GenBuildApp)') or !Exists('$(GenBuildTestHost)')" Text="Build genbuild.proj first and set GenBuildTestHost to an external dotnet runtime." />
     <Error Condition="Exists('$(_AppDirectory)/shared') or Exists('$(_AppDirectory)/host') or Exists('$(_AppDirectory)/sdk')" Text="The app must not bundle a runtime or an SDK installation." />
     <MakeDir Directories="$(_TestDirectory)" />
@@ -166,7 +258,6 @@
     <CallTarget Targets="TestSatelliteSource" />
     <CallTarget Targets="TestSandboxedSatelliteSource" Condition="$([MSBuild]::IsOSPlatform('Linux'))" />
     <CallTarget Targets="TestCompilerGeneratedFiles" />
-    <CallTarget Targets="TestNativeTaskHost" />
     <CallTarget Targets="TestApiCompat" />
     <CallTarget Targets="TestGenFacades" />
     <CallTarget Targets="TestClearAssemblyReferenceVersions" />
@@ -1419,7 +1510,7 @@
            Text="A selected satellite must execute its parent and generated-source producers." />
     <Exec WorkingDirectory="$(_SatelliteRoot)action" Command="ninja -f build.ninja" />
     <Exec Condition="'$(GenBuildTestSandboxedSatellites)' == 'true'"
-          Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_SatelliteRoot)action/bin/Debug/net11.0/SatelliteFixture.dll&quot; staged-graph &quot;$(_SatelliteRoot)action/build.ninja&quot;" />
+          Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_SatelliteRoot)action/bin/Debug/net11.0/SatelliteFixture.dll&quot; direct-graph &quot;$(_SatelliteRoot)action/build.ninja&quot;" />
     <Exec Command="$(_App) restore &quot;$(_SatelliteRoot)ordinary/SatelliteSource.csproj&quot; $(_SatelliteArguments) -p:MSBuildRestoreGraphInputs=false -t:Build" />
     <GetFileHash Files="$(_SatelliteRoot)action/obj/Debug/net11.0/%(_SatelliteCulture.Identity)/SatelliteFixture.resources.cs">
       <Output TaskParameter="Items" ItemName="_SatelliteSourceHash" />
@@ -1626,8 +1717,8 @@
   </Target>
   <Target Name="TestRuntimeILLinkInputs">
     <PropertyGroup>
-      <_ILLinkInputRoot>$(_TestDirectory)illink-inputs/</_ILLinkInputRoot>
-      <_ILLinkInputArguments>-p:TestLinkerInvocation=true -p:MSBuildGraphRepositoryRoot=&quot;$(_ILLinkInputRoot)&quot; -p:RuntimeILLinkTargets=&quot;$(MSBuildThisFileDirectory)../../src/runtime/eng/illink.targets&quot; -p:RuntimeILLinkSourceDirectory=&quot;$(MSBuildThisFileDirectory)../../src/runtime/src/tools/illink/src/ILLink.Tasks/&quot; -p:TaskReferenceDirectory=&quot;$(MSBuildBinPath)&quot;</_ILLinkInputArguments>
+      <_ILLinkInputRoot>$([MSBuild]::NormalizeDirectory('$(_TestDirectory)', 'illink-inputs'))</_ILLinkInputRoot>
+      <_ILLinkInputArguments>-p:TestLinkerInvocation=true -p:MSBuildGraphRepositoryRoot=&quot;$(_ILLinkInputRoot)&quot; -p:RuntimeILLinkTargets=&quot;$(MSBuildThisFileDirectory)../../src/runtime/eng/illink.targets&quot; -p:RuntimeILLinkSourceDirectory=&quot;$(MSBuildThisFileDirectory)../../src/runtime/src/tools/illink/src/ILLink.Tasks/&quot; -p:TaskReferenceDirectory=&quot;$(_AppDirectory)/toolset/ref&quot;</_ILLinkInputArguments>
     </PropertyGroup>
     <ItemGroup>
       <_ILLinkInputDirectory Include="$(_ILLinkInputRoot)action/;$(_ILLinkInputRoot)ordinary/" />
@@ -1643,13 +1734,22 @@
     <Exec Command="$(_App) restore &quot;$(_ILLinkInputRoot)action/RuntimeILLinkInputs.proj&quot; $(_ILLinkInputArguments)" />
     <Copy SourceFiles="$(_AppDirectory)/toolset/Microsoft.Build.Tasks.Core.dll" DestinationFiles="$(_ILLinkInputRoot)action/references/Shadow.dll" />
     <Exec Command="$(_App) build &quot;$(_ILLinkInputRoot)action/RuntimeILLinkInputs.proj&quot; $(_ILLinkInputArguments) -p:MSBuildEmitActionGraph=&quot;$(_ILLinkInputRoot)action/build.ninja&quot;" />
+    <Exec Command="$(_App) build &quot;$(_ILLinkInputRoot)action/RuntimeILLinkInputs.proj&quot; $(_ILLinkInputArguments) -p:MSBuildEmitActionGraph=&quot;$(_ILLinkInputRoot)action/config.dsc&quot;" />
+    <Error Condition="!$([System.IO.File]::ReadAllText('$(_ILLinkInputRoot)action/build.ninja').Contains(&quot;/illink.dll' '@$(_ILLinkInputRoot)action/build.ninja.actions/&quot;)) or
+                      !$([System.IO.File]::ReadAllText('$(_ILLinkInputRoot)action/config.dsc.actions/graph.dsc').Contains('/illink.dll&quot;), Cmd.argument(&quot;@$(_ILLinkInputRoot)action/config.dsc.actions/'))"
+           Text="Both graphs must invoke the future linker directly with a published response file." />
     <Error Condition="Exists('$(_ILLinkInputRoot)action/task/bin') or Exists('$(_ILLinkInputRoot)action/tool/bin') or
                       Exists('$(_ILLinkInputRoot)action/obj/PreTrim') or Exists('$(_ILLinkInputRoot)action/obj/Fixture.dll')"
            Text="ILLink preparation and construction must not prebuild tools, compiler inputs or trimmed products." />
+    <Exec WorkingDirectory="$(_ILLinkInputRoot)action" Command="bxl /c:config.dsc $(GenBuildBxlArguments)" />
+    <GetFileHash Files="$(_ILLinkInputRoot)action/obj/Fixture.dll;$(_ILLinkInputRoot)action/obj/Fixture.pdb">
+      <Output TaskParameter="Items" ItemName="_ILLinkInputBuildXLHash" />
+    </GetFileHash>
+    <Exec WorkingDirectory="$(_ILLinkInputRoot)action" Command="ninja -f build.ninja -t clean" />
     <Exec WorkingDirectory="$(_ILLinkInputRoot)action" Command="ninja -f build.ninja" />
     <Error Condition="!Exists('$(_ILLinkInputRoot)action/obj/Fixture.dll') or !Exists('$(_ILLinkInputRoot)action/obj/Fixture.pdb')"
            Text="Independent execution must build the real linker task source and its future tool before publishing DLL/PDB outputs." />
-    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; msbuild &quot;$(_ILLinkInputRoot)ordinary/RuntimeILLinkInputs.proj&quot; -t:Restore,Build $(_ILLinkInputArguments) -m:1 -nr:false -v:quiet" />
+    <Exec Command="$(_App) restore &quot;$(_ILLinkInputRoot)ordinary/RuntimeILLinkInputs.proj&quot; -t:Build -p:MSBuildRestoreGraphInputs=false $(_ILLinkInputArguments) -v:quiet" />
     <GetFileHash Files="$(_ILLinkInputRoot)action/obj/Fixture.dll;$(_ILLinkInputRoot)action/obj/Fixture.pdb">
       <Output TaskParameter="Items" ItemName="_ILLinkInputActionHash" />
     </GetFileHash>
@@ -1658,6 +1758,8 @@
     </GetFileHash>
     <Error Condition="'@(_ILLinkInputActionHash->'%(FileHash)')' != '@(_ILLinkInputOrdinaryHash->'%(FileHash)')'"
            Text="Independent linker invocation must match ordinary root, XML, symbols and sidecar consumption." />
+    <Error Condition="'@(_ILLinkInputBuildXLHash->'%(FileHash)')' != '@(_ILLinkInputActionHash->'%(FileHash)')'"
+           Text="BuildXL and Ninja must produce identical linked outputs." />
     <WriteLinesToFile File="$(_ILLinkInputRoot)action/references/Reference.pdb" Lines="changed reference symbols" Overwrite="true" />
     <Exec WorkingDirectory="$(_ILLinkInputRoot)action" Command="ninja -f build.ninja" />
     <ReadLinesFromFile File="$(_ILLinkInputRoot)action/obj/Fixture.dll">
@@ -2234,7 +2336,8 @@
                                    Condition="$([System.IO.File]::ReadAllText('%(_ReferencePathInvocation.Identity)').Contains('Microsoft.Build.Tasks.CopyFiles'))" />
     </ItemGroup>
     <Error Condition="'@(_ReferencePathCopyInvocation->Count())' != '1'" Text="Copy-local publication must be an independent declared action." />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/action-host/MSBuild.ActionTaskHost.dll&quot; --invocation &quot;@(_ReferencePathCopyInvocation)&quot;"
+    <Exec WorkingDirectory="$(_TestDirectory)reference-paths/write-failure"
+          Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/tool-host/GenBuild.ToolHost.dll&quot; &quot;@@(_ReferencePathCopyInvocation)&quot;"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_ReferencePathCopyFailureExitCode" />
     </Exec>
@@ -2404,6 +2507,11 @@
                       Exists('$(_RuntimeResourceRoot)obj/graph/ILLink.Shared.SharedStrings.resources') or
                       Exists('$(_RuntimeResourceRoot)obj/graph/System.Collections.Immutable.Strings.resources')"
            Text="Resource construction must not execute RESX producers or create compiled resources." />
+    <PropertyGroup>
+      <_RuntimeResourceGraph>$([System.IO.File]::ReadAllText('$(_RuntimeResourceRoot)build.ninja'))</_RuntimeResourceGraph>
+    </PropertyGroup>
+    <Error Condition="!$(_RuntimeResourceGraph.Contains('GenBuild.FileTools.dll')) or $(_RuntimeResourceGraph.Contains('MSBuild.ActionTaskHost')) or $(_RuntimeResourceGraph.Contains('System.CodeDom.dll'))"
+           Text="RESX compilation must use the hosted file tools without MSBuild or CodeDOM." />
     <Exec WorkingDirectory="$(_RuntimeResourceRoot)" Command="ninja -f build.ninja" />
     <ItemGroup>
       <_RuntimeResourceFile Include="Mono.Linker.Resources.Strings.resources;ILLink.Shared.SharedStrings.resources;System.Collections.Immutable.Strings.resources;System.Collections.Strings.resources" />
@@ -2800,6 +2908,11 @@
                       Exists('$(_IvtRoot)fsharp/action/obj') or Exists('$(_IvtRoot)empty/action/obj') or
                       Exists('$(_IvtRoot)%(_IvtCase.Identity)/action/items.txt')"
            Text="IVT construction must not create generated sources, change stale output or publish metadata files." />
+    <PropertyGroup>
+      <_IvtGraph>$([System.IO.File]::ReadAllText('$(_IvtRoot)csharp/action/build.ninja'))</_IvtGraph>
+    </PropertyGroup>
+    <Error Condition="!$(_IvtGraph.Contains('GenBuild.FileTools.dll')) or $(_IvtGraph.Contains('MSBuild.ActionTaskHost')) or !$(_IvtGraph.Contains('System.CodeDom.dll'))"
+           Text="IVT generation must use the hosted file tools with an explicit CodeDOM dependency." />
     <Exec WorkingDirectory="$(_IvtRoot)%(_IvtExecution.Identity)/action" Command="ninja -f build.ninja" />
     <Exec Command="$(_App) restore &quot;$(_IvtRoot)%(_IvtExecution.Identity)/ordinary/InternalsVisibleTo.proj&quot; -t:Build -p:TestCase=%(_IvtExecution.Identity)" />
     <ItemGroup>
@@ -3043,7 +3156,8 @@
                               Condition="$([System.IO.File]::ReadAllText('%(_CopyInvocationCandidate.Identity)').Contains('Microsoft.Build.Tasks.CopyFiles')) and $([System.IO.File]::ReadAllText('%(_CopyInvocationCandidate.Identity)').Contains('Hello.dll')) and !$([System.IO.File]::ReadAllText('%(_CopyInvocationCandidate.Identity)').Contains('renamed.dll'))" />
     </ItemGroup>
     <Error Condition="'@(_CopyFailureInvocation->Count())' != '1'" Text="The main-assembly copy must be an independent action." />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/action-host/MSBuild.ActionTaskHost.dll&quot; --invocation &quot;@(_CopyFailureInvocation)&quot;"
+    <Exec WorkingDirectory="$(_TestDirectory)copies/write-failure/project"
+          Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/tool-host/GenBuild.ToolHost.dll&quot; &quot;@@(_CopyFailureInvocation)&quot;"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_CopyFailureExitCode" />
     </Exec>
@@ -3383,10 +3497,10 @@
   <Target Name="TestRuntimeConfig">
     <XmlPeek XmlInputPath="$(_AppDirectory)/toolset/Sdks/Microsoft.NET.Sdk/targets/Microsoft.NET.Sdk.targets"
              Namespaces="&lt;Namespace Prefix='msb' Uri='http://schemas.microsoft.com/developer/msbuild/2003' /&gt;"
-             Query="/msb:Project/msb:PropertyGroup[msb:UserRuntimeConfig or msb:GenerateProbingPathsToRuntimeConfigDevFile or msb:ProjectRuntimeConfigFilePath] | /msb:Project/msb:ItemGroup[msb:GenerateRuntimeConfigurationFilesInputs] | /msb:Project/msb:Target[@Name='GenerateBuildRuntimeConfigurationFiles' or @Name='_GenerateRuntimeConfigurationFilesInputCache']">
+             Query="/msb:Project/msb:PropertyGroup[msb:UserRuntimeConfig or msb:GenerateProbingPathsToRuntimeConfigDevFile or msb:ProjectRuntimeConfigFilePath] | /msb:Project/msb:ItemGroup[msb:GenerateRuntimeConfigurationFilesInputs] | /msb:Project/msb:Target[@Name='GenerateBuildRuntimeConfigurationFiles' or @Name='_GenerateRuntimeConfigurationFilesInputCache'] | /msb:Project/msb:UsingTask[@TaskName='WriteRuntimeConfig'] | /msb:Project/msb:Import[contains(@Project, 'GenBuild.SdkTools.props')]">
       <Output TaskParameter="Result" ItemName="_RuntimeConfigFragment" />
     </XmlPeek>
-    <Error Condition="'@(_RuntimeConfigFragment->Count())' != '7'" Text="The packaged SDK must contain runtime-config defaults, input selection and publication." />
+    <Error Condition="'@(_RuntimeConfigFragment->Count())' != '9'" Text="The packaged SDK must contain runtime-config defaults, input selection, publication and its writer registrations." />
     <PropertyGroup>
       <_RuntimeConfigXml>@(_RuntimeConfigFragment, '')</_RuntimeConfigXml>
       <_RuntimeConfigXml>$(_RuntimeConfigXml.Replace(' xmlns="http://schemas.microsoft.com/developer/msbuild/2003"', ''))</_RuntimeConfigXml>
@@ -3497,9 +3611,10 @@
       <_RuntimeConfigInvocationCandidate Include="$(_TestDirectory)runtime-config/%(_RuntimeConfigNegative.Identity)/project/obj/genbuild/build.ninja.actions/*.json">
         <Case>%(_RuntimeConfigNegative.Identity)</Case>
       </_RuntimeConfigInvocationCandidate>
-      <_RuntimeConfigFailureInvocation Include="@(_RuntimeConfigInvocationCandidate)" Condition="$([System.IO.File]::ReadAllText('%(_RuntimeConfigInvocationCandidate.Identity)').Contains('&quot;taskType&quot;:&quot;WriteRuntimeConfig&quot;'))" />
+      <_RuntimeConfigFailureInvocation Include="@(_RuntimeConfigInvocationCandidate)" Condition="$([System.IO.File]::ReadAllText('%(_RuntimeConfigInvocationCandidate.Identity)').Contains('&quot;taskType&quot;:&quot;Microsoft.NET.Build.Tasks.WriteRuntimeConfig&quot;'))" />
     </ItemGroup>
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/action-host/MSBuild.ActionTaskHost.dll&quot; --invocation &quot;%(_RuntimeConfigFailureInvocation.Identity)&quot;"
+    <Exec WorkingDirectory="$(_TestDirectory)runtime-config/%(_RuntimeConfigFailureInvocation.Case)/project"
+          Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/tool-host/GenBuild.ToolHost.dll&quot; &quot;@%(_RuntimeConfigFailureInvocation.Identity)&quot;"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" ItemName="_RuntimeConfigFailureExitCode" />
     </Exec>
@@ -3517,12 +3632,12 @@
     <Exec Command="$(_App) restore &quot;$(_TestDirectory)deps/HelloWorld.csproj&quot;" />
     <XmlPeek XmlInputPath="$(_AppDirectory)/toolset/Sdks/Microsoft.NET.Sdk/targets/Microsoft.NET.Sdk.targets"
              Namespaces="&lt;Namespace Prefix='msb' Uri='http://schemas.microsoft.com/developer/msbuild/2003' /&gt;"
-             Query="/msb:Project/msb:Target[@Name='GenerateBuildDependencyFile']">
+             Query="/msb:Project/msb:Target[@Name='GenerateBuildDependencyFile'] | /msb:Project/msb:UsingTask[@TaskName='WriteDepsFile'] | /msb:Project/msb:Import[contains(@Project, 'GenBuild.SdkTools.props')]">
       <Output TaskParameter="Result" ItemName="_DepsTarget" />
     </XmlPeek>
-    <Error Condition="'@(_DepsTarget->Count())' != '1'" Text="The packaged SDK must contain GenerateBuildDependencyFile." />
+    <Error Condition="'@(_DepsTarget->Count())' != '3'" Text="The packaged SDK must contain GenerateBuildDependencyFile and its writer registrations." />
     <PropertyGroup>
-      <_DepsTargetXml>@(_DepsTarget)</_DepsTargetXml>
+      <_DepsTargetXml>@(_DepsTarget, '')</_DepsTargetXml>
       <_DepsTargetXml>$(_DepsTargetXml.Replace(' xmlns="http://schemas.microsoft.com/developer/msbuild/2003"', ''))</_DepsTargetXml>
     </PropertyGroup>
     <ItemGroup>
@@ -3569,15 +3684,39 @@
     <Error Condition="$(_DepsJson.Contains('$(_TestDirectory)'))" Text="Deps JSON must not contain physical checkout paths." />
     <ItemGroup>
       <_DepsInvocationCandidate Include="$(_TestDirectory)deps/missing/project/obj/genbuild/build.ninja.actions/*.json" />
-      <_DepsMissingInvocation Include="@(_DepsInvocationCandidate)" Condition="$([System.IO.File]::ReadAllText('%(_DepsInvocationCandidate.Identity)').Contains('&quot;taskType&quot;:&quot;WriteDepsFile&quot;'))" />
+      <_DepsMissingInvocation Include="@(_DepsInvocationCandidate)" Condition="$([System.IO.File]::ReadAllText('%(_DepsInvocationCandidate.Identity)').Contains('&quot;taskType&quot;:&quot;Microsoft.NET.Build.Tasks.WriteDepsFile&quot;'))" />
     </ItemGroup>
     <Error Condition="'@(_DepsMissingInvocation->Count())' != '1'" Text="GenerateBuildDependencyFile must emit a single independent deps writer." />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/action-host/MSBuild.ActionTaskHost.dll&quot; --invocation &quot;@(_DepsMissingInvocation)&quot;"
-          IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
+    <PropertyGroup>
+      <_DepsManifestPath>@(_DepsMissingInvocation)</_DepsManifestPath>
+      <_DepsManifest>$([System.IO.File]::ReadAllText('$(_DepsManifestPath)'))</_DepsManifest>
+    </PropertyGroup>
+    <Error Condition="!$(_DepsManifest.Contains('GenBuild.SdkTools.dll')) or !$(_DepsManifest.Contains('NuGet.ProjectModel.dll')) or
+                      $(_DepsManifest.Contains('Microsoft.NET.Build.Tasks.dll')) or $(_DepsManifest.Contains('Microsoft.Build.Framework.dll'))"
+           Text="The hosted deps writer must declare the SDK model libraries, not MSBuild tasks." />
+    <Exec WorkingDirectory="$(_TestDirectory)deps/missing/project"
+          Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/tool-host/GenBuild.ToolHost.dll&quot; &quot;@@(_DepsMissingInvocation)&quot;"
+          ConsoleToMSBuild="true" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_DepsMissingExitCode" />
+      <Output TaskParameter="ConsoleOutput" PropertyName="_DepsMissingDiagnostic" />
     </Exec>
-    <Error Condition="'$(_DepsMissingExitCode)' == '0' or Exists('$(_TestDirectory)deps/missing/project/out/DepsApp.deps.json')"
+    <Error Condition="'$(_DepsMissingExitCode)' == '0' or !$(_DepsMissingDiagnostic.Contains('Hello.dll')) or Exists('$(_TestDirectory)deps/missing/project/out/DepsApp.deps.json')"
            Text="Deps execution must fail on missing declared binaries rather than emit empty versions." />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)deps/missing/project/Deps.proj&quot; --backend ninja -p:IncludeFileVersionsInDependencyFile=false -p:SelfContained=true" />
+    <PropertyGroup>
+      <_DepsOnlyGraph>$([System.IO.File]::ReadAllText('$(_TestDirectory)deps/missing/project/obj/genbuild/build.ninja'))</_DepsOnlyGraph>
+    </PropertyGroup>
+    <Error Condition="!$(_DepsOnlyGraph.Contains('GenBuild.ToolHost.dll')) or !$(_DepsOnlyGraph.Contains('PortableRuntimeIdentifierGraph.json')) or
+                      $(_DepsOnlyGraph.Contains('MSBuild.ActionTaskHost.dll')) or $(_DepsOnlyGraph.Contains('Microsoft.NET.Build.Tasks.dll')) or
+                      $(_DepsOnlyGraph.Contains('Hello.dll'))"
+           Text="Self-contained deps without versions must depend on the runtime graph, not MSBuild or the referenced binary." />
+    <Exec WorkingDirectory="$(_TestDirectory)deps/missing/project" Command="ninja -f obj/genbuild/build.ninja" />
+    <PropertyGroup>
+      <_DepsMetadataJson>$([System.IO.File]::ReadAllText('$(_TestDirectory)deps/missing/project/out/DepsApp.deps.json'))</_DepsMetadataJson>
+    </PropertyGroup>
+    <Error Condition="!$(_DepsMetadataJson.Contains('DEPS_FIXTURE')) or !$(_DepsMetadataJson.Contains('Hello.dll')) or
+                      $(_DepsMetadataJson.Contains('assemblyVersion')) or $(_DepsMetadataJson.Contains('fileVersion'))"
+           Text="The hosted writer must bind compiler options and preserve the project dependency without reading its missing DLL." />
   </Target>
   <Target Name="TestVbc">
     <PropertyGroup>
@@ -3676,36 +3815,36 @@
     <GetFileHash Files="@(_SandboxedArtifact)">
       <Output TaskParameter="Items" ItemName="_SandboxedBaselineHash" />
     </GetFileHash>
-    <Exec WorkingDirectory="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)" Command="ninja -f obj/genbuild/build.ninja -t clean" />
-    <Exec Command="$(_App) build &quot;$(_TestDirectory)%(_SandboxedCompiler.Identity)&quot; --backend ninja -p:TestCase=%(_SandboxedCompiler.Case)" />
-    <Error Condition="Exists('$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.dll')"
-           Text="Staged compiler graph construction must not produce an assembly." />
-    <Exec WorkingDirectory="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)" Command="ninja -f obj/genbuild/build.ninja -j4" />
-    <GetFileHash Files="@(_SandboxedArtifact)">
-      <Output TaskParameter="Items" ItemName="_SandboxedResultHash" />
-    </GetFileHash>
-    <Error Condition="'@(_SandboxedBaselineHash->'%(FileHash)')' != '@(_SandboxedResultHash->'%(FileHash)')'"
-           Text="Staged C# and VB compilation must preserve assembly, PDB, reference assembly and documentation bytes." />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json"
-          DestinationFiles="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.runtimeconfig.json" />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.dll&quot;" />
     <Exec WorkingDirectory="$(_TestDirectory)csc/short/project" Command="ninja -f obj/genbuild/build.ninja"
           ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" ItemName="_SandboxedNoWork" />
     </Exec>
     <Error Condition="!@(_SandboxedNoWork->AnyHaveMetadataValue('Identity', 'ninja: no work to do.'))"
-           Text="Unchanged staged compiler actions must have no Ninja work." />
+           Text="Unchanged compiler actions must have no Ninja work." />
     <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/short/project/Csc.proj&quot; --backend ninja -p:TestCase=compiler-error" />
     <Exec WorkingDirectory="$(_TestDirectory)csc/short/project" Command="ninja -f obj/genbuild/build.ninja"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_SandboxedFailureExitCode" />
     </Exec>
-    <Error Condition="'$(_SandboxedFailureExitCode)' == '0'" Text="Staged compiler errors must propagate." />
+    <Error Condition="'$(_SandboxedFailureExitCode)' == '0'" Text="Direct compiler errors must propagate." />
     <GetFileHash Files="@(_SandboxedArtifact)">
       <Output TaskParameter="Items" ItemName="_SandboxedFailureHash" />
     </GetFileHash>
     <Error Condition="'@(_SandboxedBaselineHash->'%(FileHash)')' != '@(_SandboxedFailureHash->'%(FileHash)')'"
-           Text="Failed staged compilation must preserve previously published outputs." />
+           Text="A compiler diagnostic must preserve previously published outputs." />
+    <Exec WorkingDirectory="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)" Command="ninja -f obj/genbuild/build.ninja -t clean" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)%(_SandboxedCompiler.Identity)&quot; --backend buildxl -p:TestCase=%(_SandboxedCompiler.Case)" />
+    <Error Condition="Exists('$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.dll')"
+           Text="Compiler graph construction must not produce an assembly." />
+    <Exec WorkingDirectory="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)" Command="bxl /c:obj/genbuild/config.dsc $(GenBuildBxlArguments)" />
+    <GetFileHash Files="@(_SandboxedArtifact)">
+      <Output TaskParameter="Items" ItemName="_SandboxedResultHash" />
+    </GetFileHash>
+    <Error Condition="'@(_SandboxedBaselineHash->'%(FileHash)')' != '@(_SandboxedResultHash->'%(FileHash)')'"
+           Text="BuildXL and Ninja must produce identical C# and VB assemblies, PDBs, reference assemblies and documentation." />
+    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json"
+          DestinationFiles="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.runtimeconfig.json" />
+    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.dll&quot;" />
   </Target>
   <Target Name="TestCsc">
     <MakeDir Directories="$(_TestDirectory)csc" />
@@ -4180,8 +4319,11 @@
       <_SourceLinkFailureInvocation Include="$(_TestDirectory)source-link-action-failure.ninja.actions/*.json" />
     </ItemGroup>
     <Error Condition="'@(_SourceLinkFailureInvocation->Count())' != '1'" Text="SourceLink generation must emit only its file writer action." />
+    <Error Condition="!$([System.IO.File]::ReadAllText('%(_SourceLinkFailureInvocation.Identity)').Contains('&quot;taskType&quot;:&quot;Microsoft.Build.Tasks.WriteText&quot;'))"
+           Text="SourceLink must publish its formatted JSON through WriteText." />
     <MakeDir Directories="$(_TestDirectory)source-link/action-failure/SourceLink.sourcelink.json" />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/action-host/MSBuild.ActionTaskHost.dll&quot; --invocation &quot;@(_SourceLinkFailureInvocation)&quot;"
+    <Exec WorkingDirectory="$(_TestDirectory)"
+          Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/tool-host/GenBuild.ToolHost.dll&quot; &quot;@@(_SourceLinkFailureInvocation)&quot;"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_SourceLinkFailureExitCode" />
     </Exec>
@@ -4321,7 +4463,8 @@
     </ItemGroup>
     <Error Condition="'@(_FrameworkAttributeFailureInvocation->Count())' != '1'" Text="Framework attribute generation must emit one file action." />
     <MakeDir Directories="$(_TestDirectory)framework-attribute/action-failure/generated.cs" />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/action-host/MSBuild.ActionTaskHost.dll&quot; --invocation &quot;@(_FrameworkAttributeFailureInvocation)&quot;"
+    <Exec WorkingDirectory="$(_TestDirectory)"
+          Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/tool-host/GenBuild.ToolHost.dll&quot; &quot;@@(_FrameworkAttributeFailureInvocation)&quot;"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="_FrameworkAttributeFailureExitCode" />
     </Exec>
@@ -4420,6 +4563,12 @@
     <Exec Command="$(_App) build &quot;$(_TestDirectory)EditorConfig.proj&quot; -p:TestCase=graph -p:MSBuildEmitActionGraph=&quot;$(_TestDirectory)editorconfig.ninja&quot;" />
     <Error Condition="Exists('$(_TestDirectory)editorconfig/graph/generated.editorconfig')"
            Text="Editorconfig construction must not write the configuration." />
+    <ItemGroup>
+      <_EditorConfigInvocation Include="$(_TestDirectory)editorconfig.ninja.actions/*.json" />
+    </ItemGroup>
+    <Error Condition="'@(_EditorConfigInvocation->Count())' != '1'" Text="Editorconfig generation must emit only its file writer action." />
+    <Error Condition="!$([System.IO.File]::ReadAllText('%(_EditorConfigInvocation.Identity)').Contains('&quot;taskType&quot;:&quot;Microsoft.Build.Tasks.WriteText&quot;'))"
+           Text="Editorconfig must publish its formatted text through WriteText." />
     <Exec WorkingDirectory="$(_TestDirectory)" Command="ninja -f editorconfig.ninja" />
     <Exec Command="$(_App) restore &quot;$(_TestDirectory)EditorConfig.proj&quot; -p:TestCase=ordinary" />
     <GetFileHash Files="$(_TestDirectory)editorconfig/ordinary/generated.editorconfig">
@@ -4907,28 +5056,6 @@
            Text="Preparation, construction and independent execution must not adopt or modify stale undeclared siblings." />
     <Message Importance="high" Text="Producer-owned ApiCompat reference checks passed: absent future roots, exact CopyFiles edges and RequireProducer footprints, ordinary parity, stale-input exclusion, no-work, reference-only invalidation, empty/required directories and atomic out-of-root/missing-producer rejection. $(_ApiCompatProducedRoot)" />
   </Target>
-  <Target Name="TestNativeTaskHost" Condition="Exists('$(_AppDirectory)/toolset/native-action-host/MSBuild.ActionTaskHost')">
-    <PropertyGroup>
-      <_NativeRoot>$([MSBuild]::NormalizeDirectory('$(_TestDirectory)', 'native-task-host'))</_NativeRoot>
-    </PropertyGroup>
-    <MakeDir Directories="$(_NativeRoot)seed;$(_NativeRoot)custom" />
-    <WriteLinesToFile File="$(_NativeRoot)Directory.Build.props" Lines="&lt;Project /&gt;" Overwrite="true" />
-    <WriteLinesToFile File="$(_NativeRoot)Directory.Build.targets" Lines="&lt;Project /&gt;" Overwrite="true" />
-    <WriteLinesToFile File="$(_NativeRoot)Directory.Packages.props" Lines="&lt;Project /&gt;" Overwrite="true" />
-    <Copy SourceFiles="$(MSBuildThisFileDirectory)HelloWorld.csproj" DestinationFolder="$(_NativeRoot)seed" />
-    <Exec Command="$(_App) restore &quot;$(_NativeRoot)seed/HelloWorld.csproj&quot;" />
-    <MSBuild Projects="$(MSBuildThisFileDirectory)FrameworkPackInputs.proj"
-             Properties="FrameworkPackInputs=$(_NativeRoot)seed/obj/frameworkpackinputs/HelloWorld.csproj.g.props">
-      <Output TaskParameter="TargetOutputs" ItemName="_NativeReference" />
-    </MSBuild>
-    <Error Condition="'@(_NativeReference)' == ''" Text="Native-host fixture preparation did not capture compiler references." />
-    <WriteLinesToFile File="$(_NativeRoot)compile.rsp" Lines="@(_NativeReference->'-r:&quot;%(Identity)&quot;')" Overwrite="true" />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:exe -out:&quot;$(_NativeRoot)Verifier.dll&quot; @&quot;$(_NativeRoot)compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)NativeTaskHost/Program.cs&quot;" />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:library -out:&quot;$(_NativeRoot)custom/Microsoft.Build.Tasks.Core.dll&quot; -r:&quot;$(_AppDirectory)/toolset/Microsoft.Build.Framework.dll&quot; @&quot;$(_NativeRoot)compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)NativeTaskHost/CustomTask.cs&quot;" />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json" DestinationFiles="$(_NativeRoot)Verifier.runtimeconfig.json" />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_NativeRoot)Verifier.dll&quot; &quot;$(GenBuildTestHost)&quot; &quot;$(GenBuildApp)&quot; &quot;$(_AppDirectory)/toolset/native-action-host/MSBuild.ActionTaskHost&quot; &quot;$(_NativeRoot)&quot;" />
-  </Target>
-
   <Target Name="TestSandboxedCompilerGeneratedFiles">
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="TestCompilerGeneratedFiles"
              Properties="Configuration=$(Configuration);GenBuildApp=$(GenBuildApp);GenBuildTestHost=$(GenBuildTestHost);GenBuildTestSandboxedCompilerGeneratedFiles=true" />
@@ -5018,6 +5145,10 @@
            Text="Repeated compilation must produce a deterministic generated-source ZIP." />
     <Exec Command="$(_GeneratedVerifier) recovery-failures &quot;$(_GeneratedAction)build.ninja&quot; &quot;$(_GeneratedTree)&quot; &quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/action-host/MSBuild.ActionTaskHost.dll&quot;" />
     <Exec Command="$(_GeneratedVerifier) clean &quot;$(_GeneratedAction)build.ninja&quot; &quot;$(_GeneratedTree)&quot; &quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/action-host/MSBuild.ActionTaskHost.dll&quot;" />
+    <Exec Command="$(_App) build &quot;$(_GeneratedAction)CompilerGeneratedFiles.csproj&quot; $(_GeneratedArguments) -p:MSBuildEmitActionGraph=&quot;$(_GeneratedAction)config.dsc&quot;" />
+    <Exec WorkingDirectory="$(_GeneratedAction)" Command="bxl /c:config.dsc $(GenBuildBxlArguments)" />
+    <Exec Command="$(_GeneratedVerifier) compare &quot;$(_GeneratedTree)&quot; &quot;$(_GeneratedOrdinaryTree)&quot;" />
+    <Exec WorkingDirectory="$(_GeneratedAction)" Command="ninja -f build.ninja clean" />
     <Exec WorkingDirectory="$(_GeneratedAction)" Command="ninja -f build.ninja" />
     <Exec Command="$(_GeneratedVerifier) compare &quot;$(_GeneratedTree)&quot; &quot;$(_GeneratedOrdinaryTree)&quot;" />
     <Exec Command="$(_GeneratedProgram) run First.g.cs &quot;$(_GeneratedLogicalTree)&quot;" />

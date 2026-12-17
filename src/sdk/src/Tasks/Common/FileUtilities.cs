@@ -3,7 +3,9 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+#if !GENBUILD
 using Microsoft.Build.Framework;
+#endif
 
 namespace Microsoft.NET.Build.Tasks
 {
@@ -38,7 +40,9 @@ namespace Microsoft.NET.Build.Tasks
             return null;
         }
 
+#if !GENBUILD
         public static Version? GetFileVersion(AbsolutePath sourcePath) => GetFileVersion(sourcePath.Value);
+#endif
 
         static readonly HashSet<string?> s_assemblyExtensions = new(new[] { ".dll", ".exe", ".winmd" }, StringComparer.OrdinalIgnoreCase);
         public static Version? TryGetAssemblyVersion(string sourcePath)
@@ -48,6 +52,8 @@ namespace Microsoft.NET.Build.Tasks
             return s_assemblyExtensions.Contains(extension) ? GetAssemblyVersion(sourcePath) : null;
         }
 
+#if !GENBUILD
         public static Version? TryGetAssemblyVersion(AbsolutePath sourcePath) => TryGetAssemblyVersion(sourcePath.Value);
+#endif
     }
 }

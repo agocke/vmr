@@ -1,8 +1,10 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+#if !GENBUILD
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
+#endif
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -12,6 +14,7 @@ using System.Runtime.Loader;
 
 namespace Microsoft.DotNet.Build.Tasks;
 
+#if !GENBUILD
 public abstract partial class RoslynBuildTask : Task, IMultiThreadableTask
 {
     /// <summary>Injected by MSBuild so paths resolve against the project directory in multithreaded builds.</summary>
@@ -47,26 +50,12 @@ public abstract partial class RoslynBuildTask : Task, IMultiThreadableTask
             return true;
         }
 
-        StringComparer comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var expectedInputs = new HashSet<string>(
-            inputs.Select(path => TaskEnvironment.GetAbsolutePath(path).GetCanonicalForm().Value), comparer)
+        string error = RoslynDeclaredFiles.Validate(inputs, outputs, RoslynAssembliesPath,
+            DeclaredInputs?.Select(item => item.ItemSpec).ToArray(), DeclaredOutputs?.Select(item => item.ItemSpec).ToArray(),
+            path => TaskEnvironment.GetAbsolutePath(path).GetCanonicalForm().Value, out IReadOnlyCollection<string> expectedOutputs);
+        if (error is not null)
         {
-            TaskEnvironment.GetAbsolutePath(Path.Combine(RoslynAssembliesPath, "Microsoft.CodeAnalysis.dll")).GetCanonicalForm().Value,
-            TaskEnvironment.GetAbsolutePath(Path.Combine(RoslynAssembliesPath, "Microsoft.CodeAnalysis.CSharp.dll")).GetCanonicalForm().Value,
-        };
-        var expectedOutputs = new HashSet<string>(
-            outputs.Select(path => TaskEnvironment.GetAbsolutePath(path).GetCanonicalForm().Value), comparer);
-        if (DeclaredInputs is null
-            || !expectedInputs.SetEquals(DeclaredInputs.Select(item => TaskEnvironment.GetAbsolutePath(item.ItemSpec).GetCanonicalForm().Value)))
-        {
-            Log.LogError("DeclaredInputs must contain exactly the source inputs and both Roslyn assemblies.");
-            return false;
-        }
-
-        if (DeclaredOutputs is null || DeclaredOutputs.Length != expectedOutputs.Count
-            || !expectedOutputs.SetEquals(DeclaredOutputs.Select(item => TaskEnvironment.GetAbsolutePath(item.ItemSpec).GetCanonicalForm().Value)))
-        {
-            Log.LogError("DeclaredOutputs must contain exactly the generated source paths.");
+            Log.LogError(error);
             return false;
         }
 
@@ -105,6 +94,38 @@ public abstract partial class RoslynBuildTask : Task, IMultiThreadableTask
                 loadFromPath(TaskEnvironment.GetInputPath(Path.Combine(RoslynAssembliesPath!, $"{codeAnalysisName}.dll")));
 
             return asm;
+        }
+
+        return null;
+    }
+}
+#endif
+
+/// <summary>Checks that declared I/O names exactly the files a Roslyn-based generator reads and writes.</summary>
+internal static class RoslynDeclaredFiles
+{
+    /// <returns>Why the declarations differ from the expected files, or <see langword="null"/>.</returns>
+    internal static string Validate(IEnumerable<string> inputs, IEnumerable<string> outputs, string roslynAssembliesPath,
+        string[] declaredInputs, string[] declaredOutputs, Func<string, string> logicalPath,
+        out IReadOnlyCollection<string> expectedOutputs)
+    {
+        StringComparer comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var expectedInputs = new HashSet<string>(inputs.Select(logicalPath), comparer)
+        {
+            logicalPath(Path.Combine(roslynAssembliesPath, "Microsoft.CodeAnalysis.dll")),
+            logicalPath(Path.Combine(roslynAssembliesPath, "Microsoft.CodeAnalysis.CSharp.dll")),
+        };
+        var outputSet = new HashSet<string>(outputs.Select(logicalPath), comparer);
+        expectedOutputs = outputSet;
+        if (declaredInputs is null || !expectedInputs.SetEquals(declaredInputs.Select(logicalPath)))
+        {
+            return "DeclaredInputs must contain exactly the source inputs and both Roslyn assemblies.";
+        }
+
+        if (declaredOutputs is null || declaredOutputs.Length != outputSet.Count
+            || !outputSet.SetEquals(declaredOutputs.Select(logicalPath)))
+        {
+            return "DeclaredOutputs must contain exactly the generated source paths.";
         }
 
         return null;

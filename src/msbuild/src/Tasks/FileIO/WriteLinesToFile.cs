@@ -19,9 +19,6 @@ namespace Microsoft.Build.Tasks
     [MSBuildMultiThreadableTask]
     public class WriteLinesToFile : TaskExtension, IIncrementalTask, IMultiThreadableTask
     {
-        // Default encoding taken from System.IO.WriteAllText()
-        private static readonly Encoding s_defaultEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
         /// <summary>
         /// Moves <paramref name="source"/> to <paramref name="destination"/>, overwriting it if it exists.
         /// Uses <c>Microsoft.IO.File</c> on .NET Framework to access the overwrite overload,
@@ -109,32 +106,16 @@ namespace Microsoft.Build.Tasks
             }
 
             AbsolutePath filePath = FileUtilities.NormalizePath(TaskEnvironment.GetOutputPath(File.ItemSpec));
-            string contentsAsString = string.Empty;
-
-            if (Lines != null && Lines.Length > 0)
+            string contentsAsString = DeclaredFileOperations.FormatLines(Lines, static line => line.ItemSpec);
+            Encoding encoding;
+            try
             {
-                StringBuilder buffer = new StringBuilder(capacity: Lines.Length * 64);
-
-                foreach (ITaskItem line in Lines)
-                {
-                    buffer.AppendLine(line.ItemSpec);
-                }
-
-                contentsAsString = buffer.ToString();
+                encoding = DeclaredFileOperations.GetEncoding(Encoding);
             }
-
-            Encoding encoding = s_defaultEncoding;
-            if (Encoding != null)
+            catch (ArgumentException)
             {
-                try
-                {
-                    encoding = System.Text.Encoding.GetEncoding(Encoding);
-                }
-                catch (ArgumentException)
-                {
-                    Log.LogErrorWithCodeFromResources("General.InvalidValue", "Encoding", "WriteLinesToFile");
-                    return false;
-                }
+                Log.LogErrorWithCodeFromResources("General.InvalidValue", "Encoding", "WriteLinesToFile");
+                return false;
             }
 
             string directoryPath = Path.GetDirectoryName(filePath);

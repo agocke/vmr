@@ -2,13 +2,16 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.IO;
+#if !GENBUILD
 using Microsoft.Build.Framework;
+#endif
 
 namespace XliffTasks.Tasks;
 
+#if !GENBUILD
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
 [MSBuildMultiThreadableTask]
-public sealed class ValidateXlf : XlfTask
+public sealed partial class ValidateXlf : XlfTask
 {
     [Required]
     public ITaskItem[] Sources { get; set; }
@@ -25,6 +28,12 @@ public sealed class ValidateXlf : XlfTask
         string stamp = TaskEnvironment.GetOutputPath(ValidationStamp);
         Directory.CreateDirectory(TaskEnvironment.GetExecutionDirectory(
             Path.GetDirectoryName(TaskEnvironment.GetAbsolutePath(ValidationStamp))));
-        File.WriteAllText(stamp, "XLF validation succeeded.\n");
+        WriteStamp(stamp);
     }
+}
+#endif
+
+public sealed partial class ValidateXlf
+{
+    private static void WriteStamp(string path) => File.WriteAllText(path, "XLF validation succeeded.\n");
 }

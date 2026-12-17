@@ -17,6 +17,8 @@
     <_DebugSymbolsIntermediatePath Include="obj/Fixture.pdb" />
     <_ToolAsset Include="illink.dll;illink.pdb;illink.runtimeconfig.json;illink.deps.json" />
   </ItemGroup>
+  <!-- Mirror the SDK registration: graph construction must not load this future output. -->
+  <UsingTask TaskName="ILLink" AssemblyFile="$(ILLinkTasksAssembly)" TaskFactory="TaskHostFactory" />
   <Import Project="$(RuntimeILLinkTargets)" />
   <ItemGroup>
     <ILLinkDescriptorsLibraryBuildXml Include="$(MSBuildProjectDirectory)/obj/descriptor.xml" />
@@ -50,8 +52,6 @@
     <ItemGroup>
       <_RequiredILLinkInput Include="obj/PreTrim/Fixture.dll;obj/PreTrim/Fixture.pdb;obj/descriptor.xml;
                                     references/Reference.dll;references/Reference.pdb;
-                                    task/bin/Debug/net/Fixture.ILLink.Tasks.dll;
-                                    task/bin/Debug/net/Fixture.ILLink.Tasks.deps.json;
                                     @(_ToolAsset->'task/bin/Debug/net/%(Identity)');
                                     $(MSBuildActionDotNetHost)" />
       <_MissingILLinkInput Include="@(_RequiredILLinkInput->'%(FullPath)')" Exclude="@(_ILLinkDeclaredInput)" />
@@ -61,6 +61,10 @@
            DeclaredInputs="" DeclaredOutputs="" />
     <Error Condition="@(_ILLinkDeclaredInput->AnyHaveMetadataValue('Filename', 'Shadow'))"
            Text="ILLink must not discover undeclared neighboring assemblies."
+           DeclaredInputs="" DeclaredOutputs="" />
+    <Error Condition="@(_ILLinkDeclaredInput->AnyHaveMetadataValue('Filename', 'Fixture.ILLink.Tasks')) or
+                      @(_ILLinkDeclaredInput->AnyHaveMetadataValue('Filename', 'Fixture.ILLink.Tasks.deps'))"
+           Text="Direct ILLink must not depend on the runtime task adapter."
            DeclaredInputs="" DeclaredOutputs="" />
   </Target>
   <Target Name="Build" DependsOnTargets="_PrepareILLinkCompileOutputs;Produce;ILLinkTrimAssembly;ValidateInputs" />

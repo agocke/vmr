@@ -239,13 +239,10 @@
          Win32Resource="$(Win32Resource)"
          VBRuntime="$(VBRuntime)"
          SourceLink="$(SourceLink)">
-      <Output TaskParameter="CompilerArguments" PropertyName="_HardenedVbcArguments" />
-      <Output TaskParameter="SandboxArguments" PropertyName="_HardenedVbcSandboxArguments" />
-      <Output TaskParameter="ArgumentPaths" ItemName="_HardenedVbcArgumentPath" />
+      <Output TaskParameter="ResponseFileCommands" PropertyName="_HardenedVbcResponse" />
       <Output TaskParameter="CompilerInputs" ItemName="_HardenedVbcInput" />
       <Output TaskParameter="CompilerOutputs" ItemName="_HardenedVbcOutput" />
       <Output TaskParameter="CompilerOutputTrees" ItemName="_HardenedVbcTree" />
-      <Output TaskParameter="PathMappings" ItemName="_HardenedVbcPathMapping" />
     </FormatVbc>
 
     <ResolveCompilerDependencies Condition="'$(MSBuildHardenedGraph)' == 'true'"
@@ -254,16 +251,14 @@
       <Output TaskParameter="Dependencies" ItemName="_CompilerAnalyzerDependency" />
     </ResolveCompilerDependencies>
 
-    <CompileManaged Condition="'$(MSBuildHardenedGraph)' == 'true'"
-                    SandboxArguments="$(_HardenedVbcSandboxArguments)"
-                    ArgumentPaths="@(_HardenedVbcArgumentPath)"
-                    DotNetHost="$(DOTNET_HOST_PATH)"
-                    CompilerAssembly="$([MSBuild]::NormalizePath('$(_BuildTasksDirectory)', 'bincore/vbc.dll'))"
-                    CompilerArguments="$(_HardenedVbcArguments)"
-                    PathMappings="@(_HardenedVbcPathMapping)"
-                    DeclaredInputs="$(DOTNET_HOST_PATH);@(_CompilerToolInput);@(_CompilerAnalyzerDependency);@(_HardenedVbcInput)"
-                    DeclaredOutputs="@(_HardenedVbcOutput)"
-                    DeclaredOutputTrees="@(_HardenedVbcTree)" />
+    <!-- /noconfig must be on the direct command line, not in the response file. -->
+    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true'"
+                  Executable="$(DOTNET_HOST_PATH)"
+                  Arguments="exec;--roll-forward;Major;$([MSBuild]::NormalizePath('$(_BuildTasksDirectory)', 'bincore/vbc.dll'));/noconfig"
+                  ResponseFileCommands="$(_HardenedVbcResponse)"
+                  DeclaredInputs="$(DOTNET_HOST_PATH);@(_CompilerToolInput);@(_CompilerAnalyzerDependency);@(_HardenedVbcInput)"
+                  DeclaredOutputs="@(_HardenedVbcOutput)"
+                  DeclaredOutputTrees="@(_HardenedVbcTree)" />
     <ItemGroup Condition="'$(MSBuildHardenedGraph)' == 'true'">
       <FileWrites Include="@(_HardenedVbcOutput);@(_HardenedVbcTree->'%(ReceiptFile)')" />
     </ItemGroup>

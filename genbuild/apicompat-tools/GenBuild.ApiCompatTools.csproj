@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- ApiCompat's ValidateAssemblies as a hosted genbuild tool, compiled from the SDK task's shared
+       core. ApiCompatibility and ApiSymbolExtensions ship beside it; call sites declare them, and
+       Roslyn binds to the declared inputs named by RoslynAssembliesPath. -->
+  <PropertyGroup>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <DefineConstants>$(DefineConstants);GENBUILD</DefineConstants>
+    <GenBuildSdkArtifactsDirectory Condition="'$(GenBuildSdkArtifactsDirectory)' == ''">$(MSBuildThisFileDirectory)../../src/sdk/artifacts/</GenBuildSdkArtifactsDirectory>
+    <_ApiCompat>$(MSBuildThisFileDirectory)../../src/sdk/src/Compatibility/ApiCompat/</_ApiCompat>
+    <_SdkBin>$([MSBuild]::NormalizeDirectory('$(GenBuildSdkArtifactsDirectory)', 'bin'))</_SdkBin>
+    <_Compiler>$([MSBuild]::NormalizeDirectory('$(GenBuildRoslynArtifactsDirectory)', 'bin', 'csc', '$(Configuration)', 'net10.0'))</_Compiler>
+    <!-- Ship only the declared closure: undeclared satellites could be read under other cultures. -->
+    <ResolveAssemblyReferencesFindRelatedSatellites>false</ResolveAssemblyReferencesFindRelatedSatellites>
+    <ResolveAssemblyReferencesFindRelatedFiles>false</ResolveAssemblyReferencesFindRelatedFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../tool-host/GenBuild.ToolHost.csproj" Private="false" />
+    <Reference Include="Microsoft.DotNet.ApiCompatibility" HintPath="$(_SdkBin)Microsoft.DotNet.ApiCompatibility/$(Configuration)/net10.0/Microsoft.DotNet.ApiCompatibility.dll" />
+    <Reference Include="Microsoft.DotNet.ApiSymbolExtensions" HintPath="$(_SdkBin)Microsoft.DotNet.ApiSymbolExtensions/$(Configuration)/net10.0/Microsoft.DotNet.ApiSymbolExtensions.dll" />
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(_Compiler)Microsoft.CodeAnalysis.dll" Private="false" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(_Compiler)Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
+
+    <Compile Include="$(_ApiCompat)Microsoft.DotNet.ApiCompat.Task/ValidateAssembliesTask.cs;$(_ApiCompat)Microsoft.DotNet.ApiCompat.Task/ApiCompatInputPaths.cs" />
+    <Compile Include="$(_ApiCompat)Microsoft.DotNet.ApiCompat.Shared/ApiCompatServiceProvider.cs;$(_ApiCompat)Microsoft.DotNet.ApiCompat.Shared/SuppressionFileHelper.cs;$(_ApiCompat)Microsoft.DotNet.ApiCompat.Shared/RegexStringTransformer.cs" />
+    <Compile Include="$(_ApiCompat)Microsoft.DotNet.ApiCompat.Shared/ValidateAssemblies.cs;$(_ApiCompat)Microsoft.DotNet.ApiCompat.Shared/ValidateAssembliesOptions.cs" />
+    <EmbeddedResource Include="$(_ApiCompat)Microsoft.DotNet.ApiCompat.Shared/CommonResources.resx" Link="CommonResources.resx"
+                      ManifestResourceName="Microsoft.DotNet.ApiCompat.CommonResources" StronglyTypedLanguage="C#"
+                      StronglyTypedNamespace="Microsoft.DotNet.ApiCompat" StronglyTypedClassName="CommonResources" />
+    <EmbeddedResource Include="$(_ApiCompat)Microsoft.DotNet.ApiCompat.Task/Resources.resx" Link="Resources.resx"
+                      ManifestResourceName="Microsoft.DotNet.ApiCompat.Resources" StronglyTypedLanguage="C#"
+                      StronglyTypedNamespace="Microsoft.DotNet.ApiCompat" StronglyTypedClassName="Resources" />
+  </ItemGroup>
+</Project>

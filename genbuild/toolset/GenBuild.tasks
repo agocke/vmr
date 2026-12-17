@@ -1,0 +1,74 @@
+<Project>
+  <!-- Graph construction lowers DeclaredExec natively; ordinary execution runs this assembly. -->
+  <UsingTask TaskName="GenBuild.Tasks.DeclaredExec" AssemblyFile="GenBuild.Tasks.dll" />
+
+  <!-- Default task files load alphabetically. Keep these ahead of Microsoft.Common.tasks,
+       but below project registrations and out of ordinary MSBuild execution. -->
+  <UsingTask TaskName="Microsoft.Build.Tasks.CompileResources" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.FileTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.Build.Tasks.CopyFiles" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.FileTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.Build.Tasks.WriteCodeFragment" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.FileTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.Build.Tasks.WriteLinesToFile" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.FileTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.Build.Tasks.WriteText" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.FileTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.Build.Tasks.XslTransformation" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.FileTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.NET.Build.Tasks.GenerateSatelliteAssemblySource" TaskFactory="HostedTool"
+             AssemblyFile="GenBuild.SdkTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.NET.Build.Tasks.WriteDepsFile" TaskFactory="HostedTool"
+             AssemblyFile="GenBuild.SdkTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.NET.Build.Tasks.WriteRuntimeConfig" TaskFactory="HostedTool"
+             AssemblyFile="GenBuild.SdkTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.DotNet.ApiCompat.Task.ValidateAssembliesTask" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.ApiCompatTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+
+  <!-- Arcade task sources compiled as tools; owners suppress their registrations in this mode. -->
+  <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.GenerateResxSource" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.ArcadeTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.RegexReplaceFile" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.ArcadeTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.ReplaceTextFile" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.ArcadeTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.DotNet.Build.Tasks.Templating.GenerateFileFromTemplate" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.ArcadeTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.DotNet.GenFacades.ClearAssemblyReferenceVersions" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.ArcadeTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.DotNet.GenFacades.GenPartialFacadeSource" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.ArcadeTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="Microsoft.DotNet.GenFacades.NotSupportedAssemblyGenerator" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.ArcadeTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="XliffTasks.Tasks.TranslateSource" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.ArcadeTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="XliffTasks.Tasks.ValidateXlf" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.ArcadeTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+
+  <!-- Runtime task sources compiled as tools; the runtime suppresses its registrations in this mode. -->
+  <UsingTask TaskName="ILLink.Tasks.CombineLinkerXmlFiles" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.RuntimeTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+  <UsingTask TaskName="ILLink.Tasks.CreateRuntimeRootILLinkDescriptorFile" TaskFactory="HostedTool"
+             AssemblyFile="tool-host/GenBuild.RuntimeTools.dll"
+             Condition="'$(MSBuildEmitActionGraph)' != '' and '$(MSBuildActionToolHost)' != ''" />
+</Project>

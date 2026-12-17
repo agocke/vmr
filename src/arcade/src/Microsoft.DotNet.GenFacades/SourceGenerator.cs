@@ -1,8 +1,6 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using Microsoft.Build.Utilities;
-using Microsoft.Build.Framework;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -17,8 +15,7 @@ internal class SourceGenerator
     private readonly IReadOnlyDictionary<string, IList<string>> _seedTypes;
     private readonly string _outputSourcePath;
     private readonly HashSet<string> _ignoreMissingTypesList = new HashSet<string>();
-    private readonly TaskLoggingHelper _logger;
-    private readonly TaskEnvironment _taskEnvironment;
+    private readonly GeneratorEnvironment _environment;
 
     public SourceGenerator(
         IEnumerable<string> referenceTypes,
@@ -26,16 +23,14 @@ internal class SourceGenerator
         IReadOnlyDictionary<string, string> seedTypePreferences,
         string outputSourcePath,
         string[] ignoreMissingTypesList,
-        TaskLoggingHelper logger,
-        TaskEnvironment taskEnvironment
+        GeneratorEnvironment environment
         )
     {
         _referenceTypes = referenceTypes;
         _seedTypes = seedTypes;
         _seedTypePreferences = seedTypePreferences;
         _outputSourcePath = outputSourcePath;
-        _logger = logger;
-        _taskEnvironment = taskEnvironment;
+        _environment = environment;
         _ignoreMissingTypesList = ignoreMissingTypesList != null 
                                     ? new HashSet<string>(ignoreMissingTypesList)
                                     : new HashSet<string>();
@@ -56,7 +51,7 @@ internal class SourceGenerator
         bool result = true;
 
         HashSet<string> existingTypes = compileFiles != null
-            ? TypeParser.GetAllPublicTypes(compileFiles, constants, langVersion, _taskEnvironment)
+            ? TypeParser.GetAllPublicTypes(compileFiles, constants, langVersion, _environment)
             : null;
         IEnumerable<string> typesToForward = compileFiles == null ? _referenceTypes : _referenceTypes.Where(id => !existingTypes.Contains(id));
 
@@ -68,7 +63,7 @@ internal class SourceGenerator
                 if (!ignoreMissingTypes && !_ignoreMissingTypesList.Contains(type))
                 {
                     result = false;
-                    _logger.LogError("Did not find type '{0}' in any of the seed assemblies.", type);
+                    _environment.LogError($"Did not find type '{type}' in any of the seed assemblies.");
                 }
                 continue;
             }
@@ -83,7 +78,7 @@ internal class SourceGenerator
             }
             else if (seedTypes.Count > 1)
             {
-                _logger.LogError("The type '{0}' is defined in multiple seed assemblies. The multiple assemblies are {1}. If this is intentional, specify the alias for this type and project reference", type, string.Join(", ", seedTypes));
+                _environment.LogError($"The type '{type}' is defined in multiple seed assemblies. The multiple assemblies are {string.Join(", ", seedTypes)}. If this is intentional, specify the alias for this type and project reference");
                 result = false;
                 continue;
             }
@@ -95,7 +90,7 @@ internal class SourceGenerator
         if (result)
         {
             File.WriteAllText(
-                _taskEnvironment.GetOutputPath(_outputSourcePath),
+                _environment.OutputPath(_outputSourcePath),
                 BuildAliasDeclarations(externAliases) + sb.ToString());
         }
 

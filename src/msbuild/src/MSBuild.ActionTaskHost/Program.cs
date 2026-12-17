@@ -18,13 +18,13 @@ internal static class Program
         bool cleanTrees = false;
         bool directPublication = false;
         string invocationFile;
-        if (args is ["--invocation" or "--materialize-tree", .., "--direct-publication"])
+        if (args is ["--invocation" or "--write-dyndep" or "--materialize-tree", .., "--direct-publication"])
         {
             directPublication = true;
             args = args[..^1];
         }
 
-        if (args is ["--invocation", string file])
+        if (args is ["--invocation" or "--write-dyndep", string file])
         {
             invocationFile = file;
         }
@@ -52,7 +52,7 @@ internal static class Program
                 for (int i = 1; i < args.Length; i++)
                 {
                     invocationFile = args[i];
-                    foreach (GeneratedSourceTree tree in GeneratedSourceTree.ReadForCleanup(TaskInvocation.Read(invocationFile)))
+                    foreach (GeneratedSourceTree tree in GeneratedSourceTree.Read(TaskInvocation.Read(invocationFile)))
                     {
                         cleanup.Add(tree.PrepareCleanup());
                     }
@@ -68,7 +68,25 @@ internal static class Program
 
             TaskInvocation invocation = TaskInvocation.Read(invocationFile);
             invocation.DirectPublication = directPublication;
-            return Execute(invocation, materializeRoot) ? 0 : 1;
+            if (materializeRoot is not null || args[0] == "--write-dyndep")
+            {
+                GeneratedSourceTree[] trees = GeneratedSourceTree.Read(invocation);
+                if (trees.Length != 1 || (materializeRoot is not null && !FileUtilities.PathsEqual(trees[0].Root, materializeRoot)))
+                {
+                    throw new InvalidDataException(HostResources.Format("InvalidGeneratedTree", materializeRoot));
+                }
+                if (materializeRoot is null)
+                {
+                    trees[0].WriteDyndep(direct: directPublication);
+                }
+                else
+                {
+                    trees[0].Materialize(directPublication);
+                }
+                return 0;
+            }
+
+            return Execute(invocation) ? 0 : 1;
         }
         catch (Exception ex) when (!ExceptionHandling.IsCriticalException(ex))
         {
@@ -77,7 +95,7 @@ internal static class Program
         }
     }
 
-    private static bool Execute(TaskInvocation invocation, string? materializeRoot)
+    private static bool Execute(TaskInvocation invocation)
     {
         ActionExecution.Prepare(invocation);
         TaskAssemblyLoadContext context = new(invocation.TaskAssembly);
@@ -101,18 +119,6 @@ internal static class Program
             Dictionary<string, object> parameters = TaskParameterBinder.Bind(task, invocation.Parameters, invocation.Version == 2);
             IReadOnlyList<string> outputs = ActionExecution.ValidateFootprint(taskType, parameters);
             GeneratedSourceTree[] trees = GeneratedSourceTree.Read(taskType, parameters);
-
-            if (materializeRoot is not null)
-            {
-                GeneratedSourceTree? selected = Array.Find(trees, tree => FileUtilities.PathsEqual(tree.Root, materializeRoot));
-                if (selected is null)
-                {
-                    throw new InvalidDataException(HostResources.Format("InvalidGeneratedTree", materializeRoot));
-                }
-
-                selected.Materialize(invocation.DirectPublication);
-                return true;
-            }
 
             return ActionExecution.Execute(task, engine, outputs, invocation, parameters, () =>
             {

@@ -36,11 +36,10 @@ the final `Analyzer` items are available, including package-target additions.
 Do not restore configured analyzer resolution or directory scans in compiler
 preparation. Explicit `AnalyzerDependency` authoring covers loose/generated files
 and package-adjacent files absent from the acquired inventory.
-Both primary and satellite `CompileManaged` calls consume `_CompilerToolInput`
+Both primary and satellite `DeclaredExec` compiler calls consume `_CompilerToolInput`
 directly from the packaged Build catalog, not Restore snapshots.
-Satellite formatting/execution also forwards `MSBuildSandboxToolTasks` and its
-typed argument bindings, so opting into staging covers satellites as well as
-primary compilations.
+`FormatCsc` returns the response file during construction and the executor
+invokes the compiler directly, without task-host staging.
 SDK acquisition does not register compiler manifest capture; C# and VB consume
 the packaged catalog and acquired inventories directly.
 
@@ -96,6 +95,11 @@ project references by normalized source-project path, not project, assembly or
 package display names. Both use the explicit runtime assembly binding and its
 `UserRuntimeAssemblies` destination metadata. Runtime version reads stay in execution;
 the declared writer requires the actual DLL input, never a project-file fallback.
+Keep [DependencyManifest](Microsoft.NET.Build.Tasks/DependencyManifest.cs) and
+its model helpers independent of MSBuild. The SDK binds `DepsItem` to `ITaskItem`;
+genbuild compiles the same sources against `ToolItem` in `GenBuild.SdkTools`.
+Keep its compile references and declared tool inputs together in
+[`GenBuild.SdkTools.props`](../../../../genbuild/sdk-tools/GenBuild.SdkTools.props).
 Both writers are file-producing execution actions, not graph-construction tasks.
 They may consume assets JSON directly, with explicitly selected template/runtime-graph
 JSON and versioned binary inputs as needed. Model selection that only determines

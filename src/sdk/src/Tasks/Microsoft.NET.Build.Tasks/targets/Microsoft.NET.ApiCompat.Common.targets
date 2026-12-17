@@ -18,7 +18,8 @@ Copyright (c) .NET Foundation. All rights reserved.
        TODO: Remove Architecture="*" once https://github.com/dotnet/msbuild/issues/13739 is fixed
        and a new MSBuild with that fix is consumed. -->
   <UsingTask TaskName="Microsoft.DotNet.ApiCompat.Task.ValidateAssembliesTask" AssemblyFile="$(DotNetApiCompatTaskAssembly)" Runtime="NET" Architecture="*" Condition="'$(MSBuildHardenedGraph)' != 'true'" />
-  <UsingTask TaskName="Microsoft.DotNet.ApiCompat.Task.ValidateAssembliesTask" AssemblyFile="$(DotNetApiCompatTaskAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
+  <!-- genbuild's toolset hosts ValidateAssembliesTask as a tool when graph actions run under its tool host. -->
+  <UsingTask TaskName="Microsoft.DotNet.ApiCompat.Task.ValidateAssembliesTask" AssemblyFile="$(DotNetApiCompatTaskAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true' and ('$(MSBuildEmitActionGraph)' == '' or '$(MSBuildActionToolHost)' == '')" />
   <UsingTask TaskName="Microsoft.DotNet.ApiCompat.Task.ValidatePackageTask" AssemblyFile="$(DotNetApiCompatTaskAssembly)" Runtime="NET" Architecture="*" />
   <UsingTask TaskName="Microsoft.DotNet.ApiCompat.Task.FormatApiCompatInputs" AssemblyFile="$(DotNetApiCompatTaskAssembly)" />
   <UsingTask TaskName="Microsoft.DotNet.ApiCompat.Task.FormatApiCompatReferenceFiles" AssemblyFile="$(DotNetApiCompatTaskAssembly)" />

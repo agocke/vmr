@@ -3,7 +3,6 @@
 
 #nullable disable
 
-using Microsoft.Build.Framework;
 
 namespace Microsoft.NET.Build.Tasks
 {
@@ -54,11 +53,11 @@ namespace Microsoft.NET.Build.Tasks
             _resourceAssemblies = resourceAssemblies ?? new List<ResourceAssemblyInfo>();
         }
 
-        public static SingleProjectInfo Create(string projectPath, string name, string fileExtension, string version, ITaskItem[] satelliteAssemblies)
+        public static SingleProjectInfo Create(string projectPath, string name, string fileExtension, string version, DepsItem[] satelliteAssemblies)
         {
             List<ResourceAssemblyInfo> resourceAssemblies = new();
 
-            foreach (ITaskItem satelliteAssembly in satelliteAssemblies)
+            foreach (DepsItem satelliteAssembly in satelliteAssemblies)
             {
                 string culture = satelliteAssembly.GetMetadata(MetadataKeys.Culture);
                 string relativePath = satelliteAssembly.GetMetadata(MetadataKeys.TargetPath);
@@ -71,17 +70,17 @@ namespace Microsoft.NET.Build.Tasks
         }
 
         public static Dictionary<string, SingleProjectInfo> CreateProjectReferenceInfos(
-            IEnumerable<ITaskItem> referencePaths,
-            IEnumerable<ITaskItem> referenceSatellitePaths,
-            Func<ITaskItem, bool> isRuntimeAssembly,
+            IEnumerable<DepsItem> referencePaths,
+            IEnumerable<DepsItem> referenceSatellitePaths,
+            Func<DepsItem, bool> isRuntimeAssembly,
             Func<string, string> getFullPath = null)
         {
             Dictionary<string, SingleProjectInfo> projectReferences = new(StringComparer.OrdinalIgnoreCase);
 
-            IEnumerable<ITaskItem> projectReferencePaths = referencePaths
+            IEnumerable<DepsItem> projectReferencePaths = referencePaths
                 .Where(r => ReferenceInfo.IsProjectReference(r) && isRuntimeAssembly(r));
 
-            foreach (ITaskItem projectReferencePath in projectReferencePaths)
+            foreach (DepsItem projectReferencePath in projectReferencePaths)
             {
                 string sourceProjectFile = projectReferencePath.GetMetadata(MetadataKeys.MSBuildSourceProjectFile);
 
@@ -106,9 +105,9 @@ namespace Microsoft.NET.Build.Tasks
                     });
             }
 
-            IEnumerable<ITaskItem> projectReferenceSatellitePaths = referenceSatellitePaths.Where(r => ReferenceInfo.IsProjectReference(r));
+            IEnumerable<DepsItem> projectReferenceSatellitePaths = referenceSatellitePaths.Where(r => ReferenceInfo.IsProjectReference(r));
 
-            foreach (ITaskItem projectReferenceSatellitePath in projectReferenceSatellitePaths)
+            foreach (DepsItem projectReferenceSatellitePath in projectReferenceSatellitePaths)
             {
                 string sourceProjectFile = projectReferenceSatellitePath.GetMetadata(MetadataKeys.MSBuildSourceProjectFile);
                 if (string.IsNullOrEmpty(sourceProjectFile))

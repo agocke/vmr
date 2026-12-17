@@ -3,7 +3,6 @@
 
 #nullable disable
 
-using Microsoft.Build.Framework;
 using NuGet.Packaging.Core;
 using NuGet.ProjectModel;
 
@@ -69,7 +68,7 @@ namespace Microsoft.NET.Build.Tasks
             //  Trimmed from publish output, and if there are no runtimeFrameworks, written to runtimeconfig.json
             string platformLibraryName,
             //  Written to runtimeconfig.json
-            Microsoft.Build.Framework.ITaskItem[] runtimeFrameworks,
+            DepsItem[] runtimeFrameworks,
             bool isSelfContained)
         {
             if (lockFile == null)
@@ -91,7 +90,7 @@ namespace Microsoft.NET.Build.Tasks
                 isFrameworkDependent);
         }
 
-        public static bool IsFrameworkDependent(ITaskItem[] runtimeFrameworks, bool isSelfContained, string runtimeIdentifier, bool hasPlatformLibrary)
+        public static bool IsFrameworkDependent(DepsItem[] runtimeFrameworks, bool isSelfContained, string runtimeIdentifier, bool hasPlatformLibrary)
         {
             return (hasPlatformLibrary || runtimeFrameworks?.Any() == true) &&
                 (!isSelfContained || (string.IsNullOrEmpty(runtimeIdentifier) || runtimeIdentifier == "any"));

@@ -33,6 +33,10 @@
       <Output TaskParameter="FileOutputs" ItemName="_ApiCompatDeclaredOutput" />
       <Output TaskParameter="ReferenceDirectories" ItemName="_ApiCompatReferenceDirectory" />
     </Microsoft.DotNet.ApiCompat.Task.FormatApiCompatInputs>
+    <!-- The hosted tool loads ApiCompat's libraries from the toolset. -->
+    <ItemGroup Condition="'$(MSBuildActionToolHost)' != ''">
+      <_ApiCompatDeclaredInput Include="$(MSBuildToolsPath)/tool-host/Microsoft.DotNet.ApiCompatibility.dll;$(MSBuildToolsPath)/tool-host/Microsoft.DotNet.ApiSymbolExtensions.dll" />
+    </ItemGroup>
     <Microsoft.DotNet.ApiCompat.Task.ValidateAssembliesTask
       DeclaredInputs="@(_ApiCompatDeclaredInput)"
       DeclaredOutputs="@(_ApiCompatDeclaredOutput)"

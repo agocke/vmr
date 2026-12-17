@@ -9,17 +9,18 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+#if !GENBUILD
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
+#endif
 
 namespace Microsoft.DotNet.Arcade.Sdk;
 
+#if !GENBUILD
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
 [MSBuildMultiThreadableTask]
-public sealed class GenerateResxSource : Task, IMultiThreadableTask
+public sealed partial class GenerateResxSource : Task, IMultiThreadableTask
 {
-    private const int maxDocCommentLength = 256;
-
     /// <summary>Injected by MSBuild so paths resolve against the project directory in multithreaded builds.</summary>
     public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
 
@@ -79,11 +80,6 @@ public sealed class GenerateResxSource : Task, IMultiThreadableTask
     /// </summary>
     public ITaskItem[] DeclaredOutputs { get; set; }
 
-    private enum Lang
-    {
-        CSharp,
-        VisualBasic,
-    }
     public override bool Execute()
     {
         if (TaskEnvironment.IsSandboxed
@@ -95,12 +91,30 @@ public sealed class GenerateResxSource : Task, IMultiThreadableTask
             return false;
         }
 
+        return Generate(TaskEnvironment.GetInputPath(ResourceFile), TaskEnvironment.GetOutputPath(OutputPath),
+            message => Log.LogError(message));
+    }
+}
+#endif
+
+public sealed partial class GenerateResxSource
+{
+    private const int maxDocCommentLength = 256;
+
+    private enum Lang
+    {
+        CSharp,
+        VisualBasic,
+    }
+
+    private bool Generate(string resourceFile, string outputPath, Action<string> logError)
+    {
         string namespaceName;
         string className;
 
         if (string.IsNullOrEmpty(ResourceName))
         {
-            Log.LogError("ResourceName not specified");
+            logError("ResourceName not specified");
             return false;
         }
 
@@ -119,7 +133,7 @@ public sealed class GenerateResxSource : Task, IMultiThreadableTask
                 break;
 
             default:
-                Log.LogError($"GenerateResxSource doesn't support language: '{Language}'");
+                logError($"GenerateResxSource doesn't support language: '{Language}'");
                 return false;
         }
 
@@ -127,25 +141,25 @@ public sealed class GenerateResxSource : Task, IMultiThreadableTask
         string memberIndent = classIndent + "    ";
 
         var strings = new StringBuilder();
-        foreach (var node in XDocument.Load(TaskEnvironment.GetInputPath(ResourceFile)).Descendants("data"))
+        foreach (var node in XDocument.Load(resourceFile).Descendants("data"))
         {
             string name = node.Attribute("name")?.Value;
             if (name == null)
             {
-                Log.LogError("Missing resource name");
+                logError("Missing resource name");
                 return false;
             }
 
             string value = node.Elements("value").FirstOrDefault()?.Value.Trim();
             if (value == null)
             {
-                Log.LogError($"Missing resource value: '{name}'");
+                logError($"Missing resource value: '{name}'");
                 return false;
             }
 
             if (name == "")
             {
-                Log.LogError($"Empty resource name");
+                logError($"Empty resource name");
                 return false;
             }
 
@@ -385,7 +399,7 @@ Imports System.Reflection
                 throw new InvalidOperationException();
         }
 
-        File.WriteAllText(TaskEnvironment.GetOutputPath(OutputPath), result);
+        File.WriteAllText(outputPath, result);
         return true;
     }
 

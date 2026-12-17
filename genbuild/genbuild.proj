@@ -17,13 +17,11 @@
     <GenBuildSdkArtifactsDirectory Condition="'$(GenBuildSdkArtifactsDirectory)' == ''">$(GenBuildRoot)src/sdk/artifacts/</GenBuildSdkArtifactsDirectory>
     <GenBuildSourceLinkArtifactsDirectory Condition="'$(GenBuildSourceLinkArtifactsDirectory)' == ''">$(GenBuildRoot)src/sourcelink/artifacts/</GenBuildSourceLinkArtifactsDirectory>
     <GenBuildArcadeArtifactsDirectory Condition="'$(GenBuildArcadeArtifactsDirectory)' == ''">$(MSBuildThisFileDirectory)arcade/</GenBuildArcadeArtifactsDirectory>
-    <GenBuildNativeHostArtifactsDirectory Condition="'$(GenBuildNativeHostArtifactsDirectory)' == ''">$(MSBuildThisFileDirectory)native-host/</GenBuildNativeHostArtifactsDirectory>
     <GenBuildMSBuildArtifactsDirectory>$([MSBuild]::NormalizeDirectory('$(GenBuildMSBuildArtifactsDirectory)'))</GenBuildMSBuildArtifactsDirectory>
     <GenBuildRoslynArtifactsDirectory>$([MSBuild]::NormalizeDirectory('$(GenBuildRoslynArtifactsDirectory)'))</GenBuildRoslynArtifactsDirectory>
     <GenBuildSdkArtifactsDirectory>$([MSBuild]::NormalizeDirectory('$(GenBuildSdkArtifactsDirectory)'))</GenBuildSdkArtifactsDirectory>
     <GenBuildSourceLinkArtifactsDirectory>$([MSBuild]::NormalizeDirectory('$(GenBuildSourceLinkArtifactsDirectory)'))</GenBuildSourceLinkArtifactsDirectory>
     <GenBuildArcadeArtifactsDirectory>$([MSBuild]::NormalizeDirectory('$(GenBuildArcadeArtifactsDirectory)'))</GenBuildArcadeArtifactsDirectory>
-    <GenBuildNativeHostArtifactsDirectory>$([MSBuild]::NormalizeDirectory('$(GenBuildNativeHostArtifactsDirectory)'))</GenBuildNativeHostArtifactsDirectory>
     <GenBuildArcadeNuGetArtifactsDirectory Condition="'$(GenBuildArcadeNuGetArtifactsDirectory)' == ''">$(GenBuildArcadeArtifactsDirectory)nuget/</GenBuildArcadeNuGetArtifactsDirectory>
     <GenBuildMSBuildFrameworkAssembly Condition="'$(GenBuildMSBuildFrameworkAssembly)' == ''">$(GenBuildMSBuildArtifactsDirectory)bin/Microsoft.Build.Framework/$(Configuration)/netstandard2.0/Microsoft.Build.Framework.dll</GenBuildMSBuildFrameworkAssembly>
     <GenBuildMSBuildUtilitiesAssembly Condition="'$(GenBuildMSBuildUtilitiesAssembly)' == ''">$(GenBuildMSBuildArtifactsDirectory)bin/Microsoft.Build.Utilities/$(Configuration)/netstandard2.0/Microsoft.Build.Utilities.Core.dll</GenBuildMSBuildUtilitiesAssembly>
@@ -77,6 +75,12 @@
   </Target>
 
   <Target Name="BuildApp" DependsOnTargets="ValidateInputs">
+    <Exec EnvironmentVariables="DOTNET_HOST_PATH=$(GenBuildDotNetHost)" Command="$(_MSBuild) &quot;$(MSBuildThisFileDirectory)file-tools/GenBuild.FileTools.csproj&quot; -restore -t:Build -p:OutputPath=&quot;$(GenBuildToolsetDirectory)tool-host/&quot; $(_ComponentBuildArguments) $(_AppBuildArguments) $(_BuildArguments)" />
+    <Exec EnvironmentVariables="DOTNET_HOST_PATH=$(GenBuildDotNetHost)" Command="$(_MSBuild) &quot;$(MSBuildThisFileDirectory)arcade-tools/GenBuild.ArcadeTools.csproj&quot; -restore -t:Build -p:OutputPath=&quot;$(GenBuildToolsetDirectory)tool-host/&quot; $(_ComponentBuildArguments) $(_AppBuildArguments) $(_BuildArguments)" />
+    <Exec EnvironmentVariables="DOTNET_HOST_PATH=$(GenBuildDotNetHost)" Command="$(_MSBuild) &quot;$(MSBuildThisFileDirectory)runtime-tools/GenBuild.RuntimeTools.csproj&quot; -restore -t:Build -p:OutputPath=&quot;$(GenBuildToolsetDirectory)tool-host/&quot; $(_ComponentBuildArguments) $(_AppBuildArguments) $(_BuildArguments)" />
+    <Exec EnvironmentVariables="DOTNET_HOST_PATH=$(GenBuildDotNetHost)" Command="$(_MSBuild) &quot;$(MSBuildThisFileDirectory)apicompat-tools/GenBuild.ApiCompatTools.csproj&quot; -restore -t:Build -p:OutputPath=&quot;$(GenBuildToolsetDirectory)tool-host/&quot; -p:GenBuildSdkArtifactsDirectory=&quot;$(GenBuildSdkArtifactsDirectory)&quot; $(_ComponentBuildArguments) $(_AppBuildArguments) $(_BuildArguments)" />
+    <Exec EnvironmentVariables="DOTNET_HOST_PATH=$(GenBuildDotNetHost)" Command="$(_MSBuild) &quot;$(MSBuildThisFileDirectory)formatters/GenBuild.Formatters.csproj&quot; -restore -t:Build -p:OutputPath=&quot;$(GenBuildToolsetDirectory)formatters/&quot; $(_ComponentBuildArguments) $(_AppBuildArguments) $(_BuildArguments)" />
+    <Exec EnvironmentVariables="DOTNET_HOST_PATH=$(GenBuildDotNetHost)" Command="$(_MSBuild) &quot;$(MSBuildThisFileDirectory)tasks/GenBuild.Tasks.csproj&quot; -restore -t:Build -p:GenBuildToolsetDirectory=&quot;$(GenBuildToolsetDirectory)&quot; $(_ComponentBuildArguments) $(_AppBuildArguments) $(_BuildArguments)" />
     <XmlPeek XmlInputPath="$(GenBuildBootstrapSdk)Microsoft.NETCoreSdk.BundledVersions.props" Query="/Project/ItemGroup/KnownFrameworkReference[@Include='Microsoft.NETCore.App' and @TargetFramework='net11.0']/@TargetingPackVersion">
       <Output TaskParameter="Result" PropertyName="GenBuildTargetingPackVersion" />
     </XmlPeek>
@@ -85,10 +89,7 @@
     <Exec EnvironmentVariables="DOTNET_HOST_PATH=$(GenBuildDotNetHost)" Command="$(_MSBuild) &quot;$(MSBuildThisFileDirectory)genbuild.csproj&quot; -t:Build -p:OutputPath=&quot;$(GenBuildOutputDirectory)&quot; $(_AppBuildArguments) $(_BuildArguments) -bl:&quot;$(GenBuildRoot)artifacts/log/genbuild/$(Configuration)/app-build-{}.binlog&quot;" />
     <Exec EnvironmentVariables="DOTNET_HOST_PATH=$(GenBuildDotNetHost)" Command="$(_MSBuild) &quot;$(MSBuildThisFileDirectory)toolset/Toolset.csproj&quot; -t:Restore -p:GenBuildTargetingPackVersion=$(GenBuildTargetingPackVersion) $(_AppBuildArguments) $(_BuildArguments) -bl:&quot;$(GenBuildRoot)artifacts/log/genbuild/$(Configuration)/tools-restore-{}.binlog&quot;" />
     <Exec EnvironmentVariables="DOTNET_HOST_PATH=$(GenBuildDotNetHost)" Command="$(_MSBuild) &quot;$(MSBuildThisFileDirectory)toolset/Toolset.csproj&quot; -t:Build -p:GenBuildTargetingPackVersion=$(GenBuildTargetingPackVersion) -p:GenBuildMSBuildDepsFile=&quot;$(_MSBuildOutput)MSBuild.deps.json&quot; -p:GenBuildToolsetDirectory=&quot;$(GenBuildToolsetDirectory)&quot; $(_AppBuildArguments) $(_BuildArguments) -bl:&quot;$(GenBuildRoot)artifacts/log/genbuild/$(Configuration)/tools-build-{}.binlog&quot;" />
-  </Target>
-
-  <Target Name="BuildNativeTaskHost" DependsOnTargets="Assemble" Condition="'$(GenBuildNativeTaskHost)' == 'true'">
-    <Exec EnvironmentVariables="DOTNET_HOST_PATH=$(GenBuildDotNetHost)" Command="$(_MSBuild) &quot;$(MSBuildThisFileDirectory)native-host/NativeTaskHost.csproj&quot; -restore -t:Publish -p:GenBuildToolsetDirectory=&quot;$(GenBuildToolsetDirectory)&quot; -p:BaseIntermediateOutputPath=&quot;$(GenBuildNativeHostArtifactsDirectory)obj/&quot; -p:OutputPath=&quot;$(GenBuildNativeHostArtifactsDirectory)bin/$(Configuration)/&quot; -p:DefaultItemExcludes=**/obj/** -p:PublishDir=&quot;$(GenBuildToolsetDirectory)native-action-host/&quot; $(_BuildArguments) -bl:&quot;$(GenBuildRoot)artifacts/log/genbuild/$(Configuration)/native-host-{}.binlog&quot;" />
+    <Exec EnvironmentVariables="DOTNET_HOST_PATH=$(GenBuildDotNetHost)" Command="$(_MSBuild) &quot;$(MSBuildThisFileDirectory)sdk-tools/GenBuild.SdkTools.csproj&quot; -restore -t:Build -p:GenBuildToolsetDirectory=&quot;$(GenBuildToolsetDirectory)&quot; $(_AppBuildArguments) $(_BuildArguments)" />
   </Target>
 
   <Target Name="BuildReadSandbox" DependsOnTargets="Assemble" Condition="$([MSBuild]::IsOSPlatform('Linux'))">
@@ -145,6 +146,7 @@
       <_XliffCrossTargetingBuild Include="$(GenBuildRoot)src/arcade/src/Microsoft.DotNet.XliffTasks/buildCrossTargeting/**/*" />
     </ItemGroup>
     <Copy SourceFiles="@(_Engine)" DestinationFiles="@(_Engine->'$(GenBuildToolsetDirectory)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)toolset/GenBuild.tasks" DestinationFolder="$(GenBuildToolsetDirectory)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_CommonEntry)" DestinationFolder="$(GenBuildToolsetDirectory)Current/" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_Host)" DestinationFiles="@(_Host->'$(GenBuildToolsetDirectory)action-host/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_SdkEntry)" DestinationFiles="@(_SdkEntry->'$(_Sdk)Sdk/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
@@ -219,6 +221,10 @@
     <Message Importance="high" Text="genbuild app: $(GenBuildOutputDirectory)genbuild.dll (external .NET runtime required; no SDK redist)" />
   </Target>
 
-  <Target Name="Build" DependsOnTargets="Assemble;BuildNativeTaskHost;BuildReadSandbox" />
+  <Target Name="Build" DependsOnTargets="Assemble;BuildReadSandbox" />
+  <Target Name="PackGenBuildTool" DependsOnTargets="Build">
+    <Error Condition="'$(GenBuildToolPackageVersion)' == ''" Text="Set GenBuildToolPackageVersion to a unique version for the genbuild tool package." />
+    <Exec EnvironmentVariables="DOTNET_HOST_PATH=$(GenBuildDotNetHost)" Command="$(_MSBuild) &quot;$(MSBuildThisFileDirectory)genbuild-tool.csproj&quot; -restore -t:Pack -p:IncludeToolsetFiles=true -p:GenBuildToolsetDirectory=&quot;$(GenBuildToolsetDirectory)&quot; -p:PackageVersion=&quot;$(GenBuildToolPackageVersion)&quot; -p:PackageOutputPath=&quot;$(GenBuildOutputDirectory)packages/&quot; $(_AppBuildArguments) $(_BuildArguments) -bl:&quot;$(GenBuildRoot)artifacts/log/genbuild/$(Configuration)/tool-package-{}.binlog&quot;" />
+  </Target>
   <Import Project="TaskPackages.targets" />
 </Project>

@@ -7,6 +7,7 @@
     <TargetExt>.dll</TargetExt>
     <IncludeMainProjectInDepsFile>true</IncludeMainProjectInDepsFile>
     <IncludeFileVersionsInDependencyFile>true</IncludeFileVersionsInDependencyFile>
+    <_DepsProducer Condition="'$(IncludeFileVersionsInDependencyFile)' == 'true'">_SetPathMapFromSourceRoots;Produce;CoreCompile</_DepsProducer>
     <TrimDepsJsonLibrariesWithoutAssets>true</TrimDepsJsonLibrariesWithoutAssets>
     <ProjectAssetsFile>$(MSBuildProjectDirectory)/obj/project.assets.json</ProjectAssetsFile>
     <ProjectDepsFilePath>$(MSBuildProjectDirectory)/out/DepsApp.deps.json</ProjectDepsFilePath>
@@ -15,11 +16,11 @@
     <_AssetsText>{"version":3,"targets":{"net11.0":{"Logical.Project/2.0.0":{"type":"project"}}},"libraries":{"Logical.Project/2.0.0":{"type":"project","path":"Hello.csproj","msbuildProject":"Hello.csproj"}},"projectFileDependencyGroups":{"net11.0":["Logical.Project &gt;= 2.0.0"]},"packageFolders":{},"project":{"version":"1.2.3","restore":{"projectUniqueName":"$(MSBuildProjectFullPath)","projectName":"DepsApp","projectPath":"$(MSBuildProjectFullPath)","projectStyle":"PackageReference"},"frameworks":{"net11.0":{"targetAlias":"net11.0"}}}}</_AssetsText>
   </PropertyGroup>
   <UsingTask TaskName="GenerateDepsFile" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
-  <UsingTask TaskName="WriteDepsFile" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
   <Import Project="Deps.targets" />
   <ItemGroup>
     <Compile Include="Version.cs" />
     <RuntimeFramework Include="Microsoft.NETCore.App" Version="11.0.0" />
+    <DependencyFileCompilerOptions Include="options" Optimize="true" DefineConstants="DEPS_FIXTURE" Condition="'$(SelfContained)' == 'true'" />
     <ReferencePath Include="$(MSBuildProjectDirectory)/obj/Hello.dll"
                    ReferenceSourceTarget="ProjectReference"
                    MSBuildSourceProjectFile="$(MSBuildProjectDirectory)/Hello.csproj" />
@@ -35,7 +36,7 @@
     <MakeDir Directories="obj;out" />
     <WriteLinesToFile File="$(ProjectAssetsFile)" Lines="$(_AssetsText)" Overwrite="true" />
   </Target>
-  <Target Name="Build" DependsOnTargets="_SetPathMapFromSourceRoots;Produce;CoreCompile;GenerateBuildDependencyFile" />
+  <Target Name="Build" DependsOnTargets="$(_DepsProducer);GenerateBuildDependencyFile" />
   <Target Name="VerifyDepsWrites" AfterTargets="GenerateBuildDependencyFile">
     <Error Condition="@(FileWrites->WithMetadataValue('Identity', '$(ProjectDepsFilePath)')->Count()) != 1"
            Text="Deps output bookkeeping must be static." />

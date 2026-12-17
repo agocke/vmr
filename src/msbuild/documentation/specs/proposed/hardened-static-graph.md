@@ -147,11 +147,68 @@ Treatment is per invocation:
 
 | Declared filesystem footprint | Treatment with known parameters |
 | --- | --- |
-| Both lists empty | Audit the implementation, bind, and execute during construction |
-| Either list nonempty | Capture an opaque action; audit and bind at execution |
+| Both lists empty without `DeclaredTool` | Audit the implementation, bind, and execute during construction |
+| Nonempty outputs, registered as `GenBuild.Tasks.DeclaredExec` | Lower to a direct process action without loading the task |
+| Nonempty outputs and `DeclaredTool="hosted"` | Capture unbound parameters for a typed tool; load and bind only at execution |
+| Nonempty outputs without `DeclaredTool` | Use the selected registration's `TaskFactory="HostedTool"` if present, otherwise capture a legacy opaque action |
 | Missing or invalid declarations | Reject graph generation |
 
-Construction does not load, instantiate, or reflect over a nonempty-footprint
+`DeclaredTool` is a literal opt-in, not a task setter; `hosted` is its only value.
+
+### Declared processes
+
+[`DeclaredExec`](../../../../../genbuild/tasks/DeclaredExec.cs) runs one
+program as a build action with a complete declared footprint. It is the only
+way a graph runs an external command line. Pure zero-I/O tasks compute the
+command, for example `FormatCsc` and `FormatILLink` return response text, and a
+following `DeclaredExec` runs it. Construction recognizes the registered type
+name `GenBuild.Tasks.DeclaredExec` and lowers the invocation natively without
+loading or binding the task, so the registration's assembly is not a
+dependency. A registration under the short name `DeclaredExec` is rejected,
+because the type cannot be identified without loading it. Ordinary MSBuild
+runs `GenBuild.Tasks.dll`, a netstandard2.0 implementation of the same
+contract that uses only long-standing MSBuild APIs, so the same targets also
+build with an unmodified SDK.
+
+| Parameter | Contract |
+| --- | --- |
+| `Executable` (required) | Absolute path that is also a declared input; `PATH` is not searched |
+| `Arguments` | One process argument per item, without a shell. Item-list binding applies: `;` separates items (`%3B` is a literal semicolon), surrounding whitespace is trimmed, empty items are dropped and Unix item specs normalize `\` to `/` |
+| `ResponseFileCommands` | When nonempty, UTF-8 text without a BOM passed as a final `@file`. Genbuild names it by content under `<graph>.actions/`; ordinary builds use a temporary file |
+| `EnvironmentVariables` | `NAME=value` items added to an otherwise empty environment. Duplicates, executor-owned names (`TMPDIR`, `TMP`, `TEMP`, `SystemRoot`, `MSBUILD_ACTION_*`) and names selected by `MSBuildActionEnvironment` are errors |
+| `DeclaredInputs`, `DeclaredOutputs` (required) | The complete footprint; outputs are distinct regular files and at least one is required |
+| `DeclaredOutputTrees` | At most one generated-source tree; graph executors only |
+
+Other parameters, `<Output>` mappings, host objects and hosted bindings are
+errors; the task returns no values. The process starts in the project
+directory. Its environment contains the executor's temporary-directory
+variables, genbuild's `MSBuildActionEnvironment` selection, and the declared
+variables. A nonzero exit code fails the action. Canonical
+`file(line,col): error CODE: text` lines become diagnostics. How it differs
+from the built-in `Exec`:
+
+| | `Exec` | `DeclaredExec` |
+| --- | --- | --- |
+| Command | One string run by `cmd` or `sh` | An executable and exact argument vector; no shell |
+| Program lookup | Shell `PATH` lookup | Absolute, declared executable |
+| Files | Undeclared | Declared; stale outputs are deleted first and every output must exist afterwards |
+| Environment | MSBuild's environment plus additions | Executor-owned variables plus declared values only |
+| Working directory | `WorkingDirectory` parameter | Project directory |
+| Failure | `IgnoreExitCode`, `IgnoreStandardErrorWarningFormat`, custom regular expressions | Nonzero exit code; canonical error and warning lines |
+| Values returned | `ExitCode`, `ConsoleOutput` | None |
+| Hardened graph | Rejected | Native process action |
+
+Ordinary execution enforces only what it can check without a sandbox: a
+rooted, declared executable, existing input files, distinct outputs that are
+not inputs, and every output produced. Graph executors also confine access:
+BuildXL monitors every action, and Ninja's Linux `--enforce-reads` restricts
+reads. The command, footprint and environment define the action. Neither the
+formatter assembly nor the `DeclaredExec` registration is an implicit
+dependency, so a formatter change that produces the same command need not
+invalidate cached outputs. The executable can be the output of an earlier
+action; a formatter that runs during construction must already be available.
+
+Construction does not load, instantiate, or reflect over a legacy file
 task. Its existing `UsingTask` registration supplies the assembly artifact and
 task name; no additional registration annotation is needed. The standalone
 executor checks the implementation's declared-I/O contract and parameter types
@@ -159,7 +216,9 @@ before `Execute`. Invalid implementation contracts and type-dependent binding
 errors therefore fail execution, not construction. Zero-I/O invocations still
 need an available, audited implementation before they can run during construction.
 
-Pure is the zero-I/O case, not a separate classification or annotation.
+Value tasks and formatters are pure by contract. Genbuild builds its formatter
+assembly, including linked task sources, with banned-API diagnostics as errors.
+This checks direct API use, not transitive calls or arbitrary task assemblies.
 Zero-I/O tasks may still accept values and return properties, items, and
 metadata through ordinary `<Output>` mappings. Their results are available
 to subsequent construction. Fixed host context includes the configured
@@ -639,12 +698,12 @@ the existing intermediate path and manifest resource name. It schedules one
 declared-I/O `CompileResources` action per resource without consuming task
 outputs during construction. Generated `.resx` files need not exist yet.
 
-The action shares the ordinary resource parser and uses `ResourceWriter` to
-compile inline strings into explicit `.resources` outputs. A string-only parser
-mode rejects linked files, typed payloads and serialized objects with MSB3674
-before reading any referenced file or creating the output. Malformed resource
-XML is diagnosed at execution. The action validates its exact input/output
-declarations and uses the supplied task environment for absolute paths.
+The action shares the ordinary RESX parser and uses `ResourceWriter` to
+compile inline strings into explicit `.resources` outputs. Both the hosted
+tool and the MSBuild adapter validate the exact input/output declarations
+and reject linked files, typed payloads and serialized objects before reading
+any referenced file or creating the output. Malformed resource XML is
+diagnosed at execution.
 
 This profile excludes strongly typed source generation, preserialized-resource
 mode, external resgen tools/environment overrides and non-current task hosts;
@@ -717,8 +776,8 @@ skipping. For example, Arcade's resource-source batch target requires a nonempty
 ## Persistent graph
 
 The graph bundle consists of the executor entry point (`build.ninja`, or a
-[BuildXL configuration and spec](#buildxl-graph)) and versioned per-action invocation
-manifests. No separate whole-graph JSON format is required.
+[BuildXL configuration and spec](#buildxl-graph)), tool response files and versioned
+legacy invocation manifests. No separate whole-graph JSON format is required.
 
 Each manifest contains:
 
@@ -734,13 +793,19 @@ normal explicit or implicit inputs. Required ordering without content
 invalidation uses order-only edges, never as a substitute for consumed files.
 Default roots represent the requested target closure.
 
-Task assemblies are ordinary file inputs, including when an earlier action
+Legacy task assemblies are ordinary file inputs, including when an earlier action
 produces them. Construction does not enumerate a generated assembly's future
 directory. Its producer and consumers must declare any other generated tool
 artifacts they need. Registration selection follows authored override and
 registration order, without probing assemblies for alternative task types;
 use unambiguous registrations rather than assembly-content fallback.
 
+Direct commands run in the declaring project directory with `env -i` and
+explicit variables. The final argument names a content-addressed CLI response
+file (`.rsp`) or hosted invocation (`.json`). Plain Ninja provides no staging
+or rollback for these external processes.
+With Linux read enforcement, the launcher prepares fresh output files for
+read/write opens and restores previous files on failure.
 Host commands receive manifest paths, not MSBuild expressions or serialized
 engine objects. Ninja escaping and platform command quoting are separate
 concerns. Rewrite manifests only when their contents change, use consistent
@@ -759,13 +824,14 @@ their invocation-specific execution directories.
 
 ### BuildXL graph
 
-A `.dsc` destination publishes the same invocation manifests with a BuildXL
-configuration at the destination and a DScript spec at
+A `.dsc` destination publishes the same response files and invocation manifests
+with a BuildXL configuration at the destination and a DScript spec at
 `<destination>.actions/graph.dsc`. Each action is one `Transformer.execute` pip
 with the same declared inputs, outputs and host/tool files as its Ninja edge.
 Actions are published in producer order, so a consumer references its producer's
-`getOutputFile` result rather than a source-file literal. A generated-source tree
-is a second pip that materializes the compiler's archive into an exclusive opaque
+`getOutputFile` result rather than a source-file literal. After direct compilation
+a utility pip indexes the generated-source archive for dyndep, and a separate
+pip materializes the archive into an exclusive opaque
 directory and publishes its receipt.
 
 The configuration declares one writable, non-scrubbable mount for each minimal
@@ -789,8 +855,74 @@ BuildXL has no generated clean target; remove outputs directly.
 
 ## Standalone task hosts
 
-The first host, `MSBuild.ActionTaskHost`, accepts `--invocation <file.json>`.
-Newly emitted version 2 invocations preserve both expanded interpretations of
+`DeclaredTool="hosted"` uses `UsingTask` to name a fully qualified
+`GenBuild.ITool` type and its assembly, which can be a future output. The
+engine emits `dotnet GenBuild.ToolHost.dll @<digest>.json` as a direct action
+with the project working directory and selected environment. The manifest
+contains `version`, `taskAssembly`, `taskType`, `workingDirectory` and the same
+unbound `parameters` as the version 2 format below. No MSBuild assemblies are needed by
+the host. Genbuild supplies `MSBuildActionToolHost` as an absolute global
+property. The graph tracks the runtime host, tool host and its `.deps.json`
+and `.runtimeconfig.json`, and the implementation DLL. Additional dependencies
+must be declared; managed sibling DLLs are resolved only from declared inputs.
+
+The host consumes the footprint declarations and optionally binds them to
+matching properties for tool-specific validation. It binds parameters to
+public writable properties, checks C# `required` properties and calls
+`int Execute()`. Scalar conversions use invariant culture; `GenBuild.ToolItem`
+and arrays use the item representation. An empty optional boolean or single
+item retains its default. An empty optional nullable string or array is also
+unset, as MSBuild leaves empty task parameters unset; other empty strings and
+arrays are bound.
+Binding errors, nonzero exits and
+missing output files fail the action. As with other direct tools, there is
+no legacy task staging or MSBuild `<Output>` mapping.
+
+Alternatively, `TaskFactory="HostedTool"` on `UsingTask` selects the same
+binding for all file actions using that registration. It names a graph-only
+mode, not a factory to instantiate. Use `AssemblyFile` without inline code,
+parameter declarations or runtime/architecture overrides. The usual task
+registration precedence applies. Genbuild ships `GenBuild.tasks` ahead of
+`Microsoft.Common.tasks` to register `CopyFiles`, `WriteText`, `WriteLinesToFile`,
+`WriteCodeFragment` and `CompileResources` from `GenBuild.FileTools.dll` when
+emitting a graph with the tool host, along with `XslTransformation`'s declared
+mode. Only `WriteCodeFragment` needs the sibling `System.CodeDom.dll` in
+`DeclaredInputs`. The same registration file selects `WriteDepsFile`,
+`WriteRuntimeConfig` and `GenerateSatelliteAssemblySource` from
+`GenBuild.SdkTools.dll`. The SDK targets declare the model libraries listed in
+`GenBuild.SdkTools.props` for the assets readers and `System.CodeDom.dll` for
+the satellite source, so other tools do not depend on NuGet or the SDK writer.
+Project registrations still win; ordinary builds retain the MSBuild implementations.
+
+Tasks owned by other repositories become hosted tools the same way, without
+changing their packages' ordinary behavior. The owner's source keeps its `ITask`
+part under `#if !GENBUILD` and moves the work into an MSBuild-free core,
+parameterized by the path mappings `TaskEnvironment` supplies. A toolset
+assembly compiles that core with `GENBUILD` and a `GenBuild.ITool` part that
+declares the same parameters. The owner registration is conditioned off when
+both `MSBuildEmitActionGraph` and `MSBuildActionToolHost` are set, so the
+toolset's registration is selected, including for short task names. The toolset
+hosts Arcade's `GenerateResxSource`, `RegexReplaceFile`, `ReplaceTextFile`,
+`GenerateFileFromTemplate`, GenFacades and XLIFF tasks (`GenBuild.ArcadeTools.dll`),
+ILLink's descriptor tasks (`GenBuild.RuntimeTools.dll`) and ApiCompat's
+`ValidateAssembliesTask` (`GenBuild.ApiCompatTools.dll`, which ships its
+ApiCompatibility libraries beside it). In graph builds, these implementations
+replace the version of the task a repository pins, so the toolset and the
+pinned packages must come from matching sources.
+
+A call site declares each managed runfile its tool loads: `System.CodeDom.dll`,
+ApiCompat's libraries or the SDK model closure. The host resolves a dependency
+from a declared sibling of the tool, otherwise from the unique declared input
+with that file name, as for the Roslyn assemblies named by ApiCompat's
+`RoslynAssembliesPath`. Since an action is its outputs' only writer, a tool
+writes them directly; temporary-file replacement would write undeclared siblings.
+
+`MSBuild.ActionTaskHost` accepts `--invocation <file.json>` for legacy tasks:
+project registrations without a hosted tool, and builds that emit a graph
+without `MSBuildActionToolHost`. No toolset registration uses it.
+The `--write-dyndep` and `--materialize-tree` commands read only the tree
+footprint from the manifest, without loading or executing the compiler task.
+Version 2 legacy invocations preserve both expanded interpretations of
 each authored parameter without inspecting the task's property types:
 
 ```json
@@ -1354,8 +1486,8 @@ every declared output must exist on success. Inputs are existing external
 regular files or required outputs of predecessor actions; generated inputs
 need not exist during construction.
 
-The bounded `CompileManaged` profile additionally supports one compiler-owned
-generated-source tree through `DeclaredOutputTrees`: an absolute root with
+`DeclaredExec` additionally supports one process-owned generated-source tree,
+as the compiler produces, through `DeclaredOutputTrees`: an absolute root with
 `ArchiveFile`, `DyndepFile` and `ReceiptFile` metadata. Archive and dyndep are
 regular compiler outputs; a separate materializer owns the root, receipt and
 dynamic members. All paths are disjoint from other owned outputs, inputs and

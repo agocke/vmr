@@ -225,13 +225,15 @@ namespace Microsoft.Build.Tasks
                     currentXmlInputIndex = i;
                     if (declaredIO)
                     {
-                        Directory.CreateDirectory(Path.GetDirectoryName(TaskEnvironment.GetOutputPath(_outputPaths[i].ItemSpec)));
+                        DeclaredXslTransform.Transform(xslct, arguments,
+                            TaskEnvironment.GetInputPath(XmlInputPaths[i].ItemSpec), TaskEnvironment.GetOutputPath(_outputPaths[i].ItemSpec));
+                        continue;
                     }
                     using (XmlWriter xmlWriter = XmlWriter.Create(TaskEnvironment.GetOutputPath(_outputPaths[i].ItemSpec), xslct.OutputSettings))
                     {
                         using (XmlReader xr = xmlinput.CreateReader(i, ProhibitDtd))
                         {
-                            xslct.Transform(xr, arguments, xmlWriter, declaredIO ? null : new XmlUrlResolver());
+                            xslct.Transform(xr, arguments, xmlWriter, new XmlUrlResolver());
                         }
 
                         xmlWriter.Close();
@@ -334,54 +336,9 @@ namespace Microsoft.Build.Tasks
         /// <param name="prohibitDtd">True to prohibit DTDs while parsing the parameter XML.</param>
         /// <returns>XsltArgumentList.</returns>
         private static XsltArgumentList ProcessXsltArguments(string xsltParametersXml, bool prohibitDtd)
-        {
-            XsltArgumentList arguments = new XsltArgumentList();
-            if (xsltParametersXml == null)
-            {
-                return arguments;
-            }
-
-            XmlDocument doc = new XmlDocument();
-            try
-            {
-                var settings = new XmlReaderSettings { DtdProcessing = prohibitDtd ? DtdProcessing.Prohibit : DtdProcessing.Ignore };
-                using (XmlReader reader = XmlReader.Create(new StringReader("<XsltParameters>" + xsltParametersXml + "</XsltParameters>"), settings))
-                {
-                    doc.Load(reader);
-                }
-            }
-            catch (XmlException xe)
-            {
-                throw new ArgumentException(ResourceUtilities.GetResourceString("XslTransform.XsltParameterNotWellFormed"), xe);
-            }
-
-            XmlNodeList xnl = doc.SelectNodes("/XsltParameters/*[local-name() = 'Parameter']");
-
-            for (int i = 0; i < xnl.Count; i++)
-            {
-                XmlNode xn = xnl[i];
-
-                if (xn.Attributes["Name"] == null)
-                {
-                    throw new ArgumentException(ResourceUtilities.FormatResourceStringStripCodeAndKeyword("XslTransform.XsltParameterNoAttribute", "Name"));
-                }
-
-                if (xn.Attributes["Value"] == null)
-                {
-                    throw new ArgumentException(ResourceUtilities.FormatResourceStringStripCodeAndKeyword("XslTransform.XsltParameterNoAttribute", "Value"));
-                }
-
-                string ns = String.Empty;
-                if (xn.Attributes["Namespace"] != null)
-                {
-                    ns = xn.Attributes["Namespace"].Value;
-                }
-
-                arguments.AddParam(xn.Attributes["Name"].Value, ns, xn.Attributes["Value"].Value);
-            }
-
-            return arguments;
-        }
+            => DeclaredXslTransform.ParseArguments(xsltParametersXml, prohibitDtd,
+                static () => ResourceUtilities.GetResourceString("XslTransform.XsltParameterNotWellFormed"),
+                static name => ResourceUtilities.FormatResourceStringStripCodeAndKeyword("XslTransform.XsltParameterNoAttribute", name));
 
         #region Supporting classes for input
         /// <summary>
@@ -618,6 +575,11 @@ namespace Microsoft.Build.Tasks
                             _log.LogMessageFromResources(MessageImportance.Low, "XslTransform.UseTrustedSettings", _filePath.Value.OriginalValue);
                         }
 
+                        if (_declaredIO)
+                        {
+                            return DeclaredXslTransform.LoadStylesheet(_filePath.Value, _preserveWhitespace);
+                        }
+
                         var fileSettings = new XmlReaderSettings { DtdProcessing = prohibitDtd ? DtdProcessing.Prohibit : DtdProcessing.Ignore, CloseInput = true };
                         using (XmlReader reader = XmlReader.Create(new StreamReader(_filePath.Value), fileSettings, _filePath.Value))
                         {
@@ -632,7 +594,7 @@ namespace Microsoft.Build.Tasks
                             }
                             else
                             {
-                                xslct.Load(stylesheet, XsltSettings.Default, _declaredIO ? null : new XmlUrlResolver());
+                                xslct.Load(stylesheet, XsltSettings.Default, new XmlUrlResolver());
                             }
                         }
                         break;

@@ -1,8 +1,10 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+#if !GENBUILD
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
+#endif
 using System;
 using System.IO;
 using System.Reflection.Metadata;
@@ -14,8 +16,9 @@ namespace Microsoft.DotNet.GenFacades;
 /// <summary>
 /// Rewrites an Assembly's references to be version 0.0.0.0.
 /// </summary>
+#if !GENBUILD
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
-public class ClearAssemblyReferenceVersions : Task, IMultiThreadableTask
+public partial class ClearAssemblyReferenceVersions : Task, IMultiThreadableTask
 {
     /// <summary>Injected by MSBuild so paths resolve against the project directory in multithreaded builds.</summary>
     public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
@@ -71,12 +74,7 @@ public class ClearAssemblyReferenceVersions : Task, IMultiThreadableTask
             }
             else
             {
-                byte[] contents = File.ReadAllBytes(input);
-                using (MemoryStream stream = new(contents, writable: true))
-                {
-                    Rewrite(stream);
-                }
-
+                byte[] contents = ReadCleared(input);
                 Directory.CreateDirectory(TaskEnvironment.GetExecutionDirectory(Path.GetDirectoryName(logicalOutput)));
                 File.WriteAllBytes(output, contents);
             }
@@ -87,6 +85,21 @@ public class ClearAssemblyReferenceVersions : Task, IMultiThreadableTask
         }
 
         return !Log.HasLoggedErrors;
+    }
+}
+#endif
+
+public partial class ClearAssemblyReferenceVersions
+{
+    internal static byte[] ReadCleared(string input)
+    {
+        byte[] contents = File.ReadAllBytes(input);
+        using (MemoryStream stream = new(contents, writable: true))
+        {
+            Rewrite(stream);
+        }
+
+        return contents;
     }
 
     private static void Rewrite(Stream stream)

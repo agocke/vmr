@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);GENBUILD</DefineConstants>
+    <_SdkTasks>$(MSBuildThisFileDirectory)../../src/sdk/src/Tasks/Microsoft.NET.Build.Tasks/</_SdkTasks>
+  </PropertyGroup>
+  <Import Project="GenBuild.SdkTools.props" />
+  <ItemGroup>
+    <ProjectReference Include="../tool-host/GenBuild.ToolHost.csproj" Private="false" />
+    <Reference Include="@(_SdkToolsAssembly->'$(GenBuildToolsetDirectory)%(Identity).dll')" Private="false" />
+    <Compile Include="$(_SdkTasks)DependencyManifest.cs;$(_SdkTasks)DependencyContextBuilder.cs;$(_SdkTasks)WriteDepsFile.cs" />
+    <Compile Include="$(_SdkTasks)LockFileExtensions.cs;$(_SdkTasks)LockFileLookup.cs;$(_SdkTasks)LockFileReader.cs;$(_SdkTasks)ProjectContext.cs" />
+    <Compile Include="$(_SdkTasks)SingleProjectInfo.cs;$(_SdkTasks)ReferenceInfo.cs;$(_SdkTasks)ResourceAssemblyInfo.cs;$(_SdkTasks)RuntimePackAssetInfo.cs" />
+    <Compile Include="$(_SdkTasks)ResolvedFile.cs;$(_SdkTasks)RuntimeFileVersions.cs;$(_SdkTasks)CompilationOptionsConverter.cs;$(_SdkTasks)ItemUtilities.NuGet.cs" />
+    <Compile Include="$(_SdkTasks)../Common/MetadataKeys.cs;$(_SdkTasks)../Common/BuildErrorException.cs;$(_SdkTasks)../../Common/NuGetUtils.NuGet.cs" />
+    <Compile Include="$(_SdkTasks)WriteRuntimeConfig.cs;$(_SdkTasks)RuntimeConfiguration.cs;$(_SdkTasks)RuntimeConfig.cs;$(_SdkTasks)RuntimeOptions.cs;$(_SdkTasks)RuntimeConfigFramework.cs" />
+    <Compile Include="$(_SdkTasks)GetAssemblyAttributes.cs;$(_SdkTasks)../Common/FileUtilities.cs;$(_SdkTasks)../Common/FileUtilities.MetadataReader.cs" />
+    <!-- GenerateSatelliteAssemblySource writes attributes as the toolset's WriteCodeFragment does. -->
+    <Compile Include="$(MSBuildThisFileDirectory)../../src/msbuild/src/Tasks/CodeFragmentGenerator.cs" Link="CodeFragmentGenerator.cs" />
+    <Reference Include="System.CodeDom" HintPath="$(GenBuildMSBuildArtifactsDirectory)bin/MSBuild/$(Configuration)/net11.0/System.CodeDom.dll" Private="false" />
+    <EmbeddedResource Include="$(_SdkTasks)../Common/Resources/Strings.resx" Link="Strings.resx"
+                      ManifestResourceName="Microsoft.NET.Build.Tasks.Strings" StronglyTypedLanguage="C#"
+                      StronglyTypedNamespace="Microsoft.NET.Build.Tasks" StronglyTypedClassName="Strings" />
+  </ItemGroup>
+  <Target Name="StageSdkTools" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetPath);GenBuild.SdkTools.props" DestinationFolder="$(GenBuildToolsetDirectory)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

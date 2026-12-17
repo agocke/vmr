@@ -1983,8 +1983,89 @@ close_child_descriptors(void)
     }
 }
 
+struct tool_output {
+    const char *path;
+    char *previous;
+};
+
+/* Roslyn and Cecil open outputs O_RDWR. Grant only fresh, pinned inodes, never
+   the previous contents or read access to a shared output directory. */
 static int
-launch(const char *policy_path, char **program_argv)
+prepare_output(struct policy *policy, struct tool_output *output, const char *path)
+{
+    char *temporary = NULL;
+    if (path[0] != '/' || policy->rule_count == RULE_LIMIT ||
+        asprintf(&temporary, "%s.genbuild-XXXXXX", path) < 0) {
+        return -1;
+    }
+    int fd = mkostemp(temporary, O_CLOEXEC);
+    if (fd < 0) {
+        free(temporary);
+        return -1;
+    }
+    /* Distinguish an untouched placeholder from an intentionally empty file. */
+    const struct timespec initial_times[2] = {{0, UTIME_OMIT}, {0, 0}};
+    struct stat info;
+    if (futimens(fd, initial_times) < 0 || fstat(fd, &info) < 0) {
+        goto fail;
+    }
+    struct stat old;
+    if (renameat2(AT_FDCWD, temporary, AT_FDCWD, path, RENAME_NOREPLACE) == 0) {
+        free(temporary);
+        temporary = NULL;
+    } else if (errno != EEXIST || lstat(path, &old) < 0 || !S_ISREG(old.st_mode) ||
+               renameat2(AT_FDCWD, temporary, AT_FDCWD, path, RENAME_EXCHANGE) < 0) {
+        goto fail;
+    }
+    output->path = path;
+    output->previous = temporary;
+    policy->rules[policy->rule_count++] = (struct file_rule){
+        .fd = fd,
+        .access = LANDLOCK_ACCESS_FS_READ_FILE,
+        .device = info.st_dev,
+        .inode = info.st_ino,
+        .type = S_IFREG,
+    };
+    return 0;
+fail:
+    (void)close(fd);
+    (void)unlink(temporary);
+    free(temporary);
+    return -1;
+}
+
+static int
+finish_outputs(struct tool_output *outputs, size_t count, bool success)
+{
+    int result = 0;
+    for (size_t i = 0; success && i < count; i++) {
+        struct stat info;
+        if (lstat(outputs[i].path, &info) < 0 || !S_ISREG(info.st_mode) ||
+            (info.st_mtim.tv_sec == 0 && info.st_mtim.tv_nsec == 0)) {
+            (void)fprintf(stderr, "genbuild-landlock-launcher: tool did not produce %s\n", outputs[i].path);
+            success = false;
+            result = -1;
+        }
+    }
+    while (count != 0) {
+        struct tool_output output = outputs[--count];
+        if (output.previous != NULL) {
+            if ((success ? unlink(output.previous) : rename(output.previous, output.path)) < 0) {
+                report_error("cannot finalize previous tool output");
+                result = -1;
+            }
+            free(output.previous);
+        } else if (!success && unlink(output.path) < 0 && errno != ENOENT) {
+            report_error("cannot remove failed tool output");
+            result = -1;
+        }
+    }
+    free(outputs);
+    return result;
+}
+
+static int
+launch(const char *policy_path, char **output_args, size_t output_count, char **program_argv)
 {
     struct policy policy = {0};
     for (size_t index = 0; index < RULE_LIMIT; index++) {
@@ -2047,9 +2128,16 @@ launch(const char *policy_path, char **program_argv)
         return 1;
     }
 
-    pid_t child = fork();
+    struct tool_output *outputs = output_count == 0 ? NULL : calloc(output_count, sizeof(*outputs));
+    size_t prepared = 0;
+    while (outputs != NULL && prepared < output_count &&
+           prepare_output(&policy, &outputs[prepared], output_args[2 * prepared + 1]) == 0) {
+        prepared++;
+    }
+    pid_t child = prepared == output_count ? fork() : -1;
     if (child < 0) {
-        report_error("cannot fork host process");
+        report_error(prepared == output_count ? "cannot fork host process" : "cannot prepare tool output");
+        (void)finish_outputs(outputs, prepared, false);
         (void)close(listener_fd);
         cleanup_scratch(parent_fd, scratch_fd, scratch_name, &scratch_status);
         close_policy(&policy);
@@ -2117,6 +2205,10 @@ launch(const char *policy_path, char **program_argv)
     int supervision_result = supervise_host(child, listener_fd, &policy, socket_name,
                                             launcher_path, scratch_path, scratch_fd,
                                             parent_fd, &child_status);
+    if (finish_outputs(outputs, prepared, supervision_result == 0 &&
+                       WIFEXITED(child_status) && WEXITSTATUS(child_status) == 0) < 0) {
+        supervision_result = -1;
+    }
 
     cleanup_scratch(parent_fd, scratch_fd, scratch_name, &scratch_status);
     (void)close(scratch_fd);
@@ -2167,12 +2259,16 @@ main(int argc, char **argv)
         strcmp(argv[3], "--") == 0) {
         return broker_client(argv[2], &argv[4]);
     }
-    if (argc < 5 || strcmp(argv[1], "--policy") != 0 ||
-        argv[2][0] != '/' || strcmp(argv[3], "--") != 0 || argv[4][0] == '\0') {
+    int separator = 3;
+    while (separator < argc - 1 && strcmp(argv[separator], "--output") == 0) {
+        separator += 2;
+    }
+    if (separator >= argc - 1 || strcmp(argv[1], "--policy") != 0 ||
+        argv[2][0] != '/' || strcmp(argv[separator], "--") != 0 || argv[separator + 1][0] == '\0') {
         (void)fprintf(stderr,
-                      "usage: genbuild-landlock --probe | --policy ABSFILE -- PROGRAM [args...] | "
+                      "usage: genbuild-landlock --probe | --policy ABSFILE [--output ABSFILE ...] -- PROGRAM [args...] | "
                       "--broker SOCKET -- PROGRAM [args...]\n");
         return 2;
     }
-    return launch(argv[2], &argv[4]);
+    return launch(argv[2], &argv[3], (size_t)(separator - 3) / 2, &argv[separator + 1]);
 }

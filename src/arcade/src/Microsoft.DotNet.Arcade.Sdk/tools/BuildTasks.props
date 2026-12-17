@@ -24,15 +24,15 @@
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.ExtractNgenMethodList" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Runtime="NET" Architecture="*" />
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.GenerateChecksums" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Runtime="NET" Architecture="*" />
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.GenerateResxSource" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Runtime="NET" Architecture="*" Condition="'$(MSBuildHardenedGraph)' != 'true'" />
-  <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.GenerateResxSource" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
+  <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.GenerateResxSource" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true' and ('$(MSBuildEmitActionGraph)' == '' or '$(MSBuildActionToolHost)' == '')" />
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.GenerateSourcePackageSourceLinkTargetsFile" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Runtime="NET" Architecture="*" />
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.GetAssemblyFullName" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Runtime="NET" Architecture="*" />
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.GetLicenseFilePath" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Runtime="NET" Architecture="*" />
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.GroupItemsBy" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Runtime="NET" Architecture="*" />
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.InstallDotNetCore" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Runtime="NET" Architecture="*" />
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.LocateDotNet" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Runtime="NET" Architecture="*" />
-  <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.RegexReplaceFile" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
-  <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.ReplaceTextFile" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
+  <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.RegexReplaceFile" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true' and ('$(MSBuildEmitActionGraph)' == '' or '$(MSBuildActionToolHost)' == '')" />
+  <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.ReplaceTextFile" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true' and ('$(MSBuildEmitActionGraph)' == '' or '$(MSBuildActionToolHost)' == '')" />
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.RewriteRepositoryUrls" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.SaveItems" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Runtime="NET" Architecture="*" />
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.SetCorFlags" AssemblyFile="$(ArcadeSdkBuildTasksAssembly)" Runtime="NET" Architecture="*" />

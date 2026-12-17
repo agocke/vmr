@@ -94,8 +94,8 @@ Compiler tasks are in `src/Compilers/Core/MSBuildTask/`:
 - `Csc.cs` - C# compiler task
 - `Vbc.cs` - VB compiler task  
 - `ManagedCompiler.cs` - Base compiler task functionality
-- Hardened C# and VB compilation use zero-I/O `FormatCsc`/`FormatVbc` and the
-  independent `CompileManaged` action, not server/IDE/tool-discovery execution. Both
+- Hardened C# and VB compilation use zero-I/O `FormatCsc`/`FormatVbc` and a
+  following `DeclaredExec` process, not server/IDE/tool-discovery execution. Both
   deterministic compilation and deterministic source paths are mandatory.
   Automatic mappings preserve SourceLink root aliases and cover project,
   generated-source and output paths, including CodeView. Both compilers consume
@@ -105,20 +105,17 @@ Compiler tasks are in `src/Compilers/Core/MSBuildTask/`:
   directory discovery.
   Declare analyzer/generator dependencies, configs and additional files and
   trust their nominal compiler-input-only contract; enforcement is deferred
-  without per-plugin gates. `CompileManaged` clears the child environment, then
-  forwards only `SystemRoot`, `TMPDIR`, `TMP`, `TEMP` and
-  `DOTNET_EnableDiagnostics` from `TaskEnvironment`; action execution receives
-  only explicitly selected `MSBuildActionEnvironment` values, not ambient
-  startup hooks or compiler/runtime-injection settings. It uses ToolTask
-  cancellation/private response-file scratch, never server state
-  or a task-local cache. Shared `CompilerInvocation` composes footprint validation
+  without per-plugin gates. The formatters' `ResponseFileCommands` output is the
+  complete response file, built by `CompilerInvocation.FormatResponseFileCommands`;
+  `/noconfig` stays on the direct `DeclaredExec` command line. Direct compiler
+  processes receive explicit `MSBuildActionEnvironment` values, never server
+  state or a task-local cache.
+  Shared `CompilerInvocation` composes footprint validation
   and path mappings without another compiler inheritance layer. VB requires an
   explicit runtime path, `None`/`Embed`, or `NoVBRuntimeReference`; implicit runtime
   and SDK-directory searches are rejected. Keep ordinary Csc/Vbc behavior unchanged.
-- On modern .NET/Linux, the action host stages every admitted `CompileManaged`
-  action, independently of `MSBuildSandboxToolTasks`. Source Utilities'
-  `SandboxedToolTask` reuses that context without nesting staging; its standalone
-  opt-in mode remains available. Formatters always regenerate response
+- Direct compiler actions bypass task-host staging. For legacy staged execution,
+  formatters regenerate response
   templates on the supported execution platform from typed properties with
   explicit input/output bindings; never replace original path strings in opaque
   switches, resource names or file contents. Map executable/compiler paths, cwd
@@ -129,9 +126,8 @@ Compiler tasks are in `src/Compilers/Core/MSBuildTask/`:
   Staged C# generated trees reuse archive/materializer publication: map only the
   physical archive output, retain `/generatedfilesout` as a logical namespace,
   and map generated logical paths as well as staged source paths to stable
-  aliases. The host writes dyndep after task success, before publishing any
-  declared output; exclude that sidecar from
-  `GetToolOutputs`, not from the declared graph footprint. VB archive mode is
+  aliases. For direct compilation a separate action indexes the archive and
+  writes dyndep; keep that sidecar in the declared graph footprint. VB archive mode is
   unsupported. Symlink staging is not filesystem/network confinement or
   read-only input enforcement. Compiler-task builds require source Utilities'
   `netstandard2.0` assembly and source Framework contract first
@@ -160,7 +156,7 @@ Compiler tasks are in `src/Compilers/Core/MSBuildTask/`:
   retain `Touch`; its clock access and preservation of prior contents are not
   asserted as a deterministic declared-I/O contract.
 - Hardened editorconfig generation composes the zero-I/O `FormatAnalyzerConfig`
-  task with the overwrite-only declared-output `WriteAnalyzerConfig` action.
+  task with the hosted `WriteText` action (`WriteAnalyzerConfig` without a tool host).
   Ordinary builds retain `GenerateMSBuildEditorConfig`; both paths share the
   serializer. The formatter resolves paths from project context and rejects
   filesystem timestamp metadata. Keep caching and write-if-different

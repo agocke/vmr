@@ -3,11 +3,12 @@
 
 #nullable disable
 
+global using DepsFileParameters = Microsoft.NET.Build.Tasks.GenerateDepsFile;
+global using DepsItem = Microsoft.Build.Framework.ITaskItem;
+
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
 using Microsoft.Extensions.DependencyModel;
-using Newtonsoft.Json;
-using NuGet.Packaging.Core;
 using NuGet.ProjectModel;
 using NuGet.RuntimeModel;
 
@@ -33,11 +34,6 @@ namespace Microsoft.NET.Build.Tasks
         public string TargetFramework { get; set; }
 
         public string RuntimeIdentifier { get; set; }
-
-        /// <summary>
-        /// Strips the RID if it's any, because that's not reasonable
-        /// </summary>
-        private string EffectiveRuntimeIdentifier => string.IsNullOrEmpty(RuntimeIdentifier) ? null : RuntimeIdentifier == "any" ? null : RuntimeIdentifier;
 
         public string PlatformLibraryName { get; set; }
 
@@ -118,24 +114,6 @@ namespace Microsoft.NET.Build.Tasks
             get { return _filesWritten.ToArray(); }
         }
 
-        private Dictionary<PackageIdentity, string> GetFilteredPackages()
-        {
-            Dictionary<PackageIdentity, string> filteredPackages = null;
-
-            if (RuntimeStorePackages != null && RuntimeStorePackages.Length > 0)
-            {
-                filteredPackages = new Dictionary<PackageIdentity, string>();
-                foreach (var package in RuntimeStorePackages)
-                {
-                    filteredPackages.Add(
-                        ItemUtilities.GetPackageIdentity(package),
-                        package.GetMetadata(MetadataKeys.RuntimeStoreManifestNames));
-                }
-            }
-
-            return filteredPackages;
-        }
-
         private void WriteDepsFile(AbsolutePath projectPath, AbsolutePath depsFilePath)
         {
             LockFile lockFile = AssetsFilePath != null
@@ -159,164 +137,16 @@ namespace Microsoft.NET.Build.Tasks
             string referenceAssembliesPath,
             Func<string, string, string, RuntimeFile> runtimeFileResolver = null)
         {
-            ProjectContext projectContext = null;
-            LockFileLookup lockFileLookup = null;
-            if (lockFile != null)
-            {
-                projectContext = lockFile.CreateProjectContext(
-                    TargetFramework,
-                    EffectiveRuntimeIdentifier,
-                    PlatformLibraryName,
-                    RuntimeFrameworks,
-                    IsSelfContained);
-
-                lockFileLookup = new LockFileLookup(lockFile, Path.GetDirectoryName(projectPath));
-            }
-
-            CompilationOptions compilationOptions = CompilationOptionsConverter.ConvertFrom(CompilerOptions);
-
-            SingleProjectInfo mainProject = SingleProjectInfo.Create(
-                projectPath,
-                AssemblyName,
-                AssemblyExtension,
-                AssemblyVersion,
-                AssemblySatelliteAssemblies);
-
-            var userRuntimeAssemblySet = new HashSet<string>(UserRuntimeAssemblies is not null ? UserRuntimeAssemblies.Select(i => i.ItemSpec) : Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
-            Func<ITaskItem, bool> isUserRuntimeAssembly = item => userRuntimeAssemblySet.Contains(item.ItemSpec);
-
-            IEnumerable<ReferenceInfo> referenceAssemblyInfos =
-                ReferenceInfo.CreateReferenceInfos(ReferenceAssemblies);
-
-            // If there is a generated asset file, the projectContext will contain most of the project references.
-            // So remove any project reference contained within projectContext from directReferences to avoid duplication
-            IEnumerable<ReferenceInfo> directReferences =
-                ReferenceInfo.CreateDirectReferenceInfos(
-                    ReferencePaths,
-                    ReferenceSatellitePaths,
-                    lockFileLookup,
-                    isUserRuntimeAssembly,
-                    IncludeProjectsNotInAssetsFile);
-
-            IEnumerable<ReferenceInfo> dependencyReferences =
-                ReferenceInfo.CreateDependencyReferenceInfos(ReferenceDependencyPaths, ReferenceSatellitePaths, isUserRuntimeAssembly);
-
-            Dictionary<string, SingleProjectInfo> referenceProjects =
-                SingleProjectInfo.CreateProjectReferenceInfos(ReferencePaths, ReferenceSatellitePaths,
-                    isUserRuntimeAssembly, path => Path.GetFullPath(TaskEnvironment.GetAbsolutePath(path).Value));
-
-            bool ShouldIncludeRuntimeAsset(ITaskItem item)
-            {
-                if (IsSelfContained)
-                {
-                    if (!IsSingleFile || !item.GetMetadata(MetadataKeys.DropFromSingleFile).Equals("true"))
-                    {
-                        return true;
-                    }
-                }
-                else if (item.HasMetadataValue(MetadataKeys.RuntimePackAlwaysCopyLocal, "true"))
-                {
-                    return true;
-                }
-
-                return false;
-            }
-
-            IEnumerable<RuntimePackAssetInfo> runtimePackAssets =
-                RuntimePackAssets.Where(ShouldIncludeRuntimeAsset).Select(RuntimePackAssetInfo.FromItem);
-
-            DependencyContextBuilder builder;
-            if (projectContext != null)
-            {
-                builder = new DependencyContextBuilder(mainProject, IncludeRuntimeFileVersions, runtimeGraph, projectContext, lockFileLookup);
-            }
-            else
-            {
-                builder = new DependencyContextBuilder(
-                    mainProject,
-                    IncludeRuntimeFileVersions,
-                    RuntimeFrameworks,
-                    EffectiveRuntimeIdentifier,
-                    IsSelfContained,
-                    PlatformLibraryName,
-                    TargetFramework);
-            }
-
-            builder = builder
-                .WithMainProjectInDepsFile(IncludeMainProject)
-                .WithTrimLibrariesWithoutAssets(TrimDepsJsonLibrariesWithoutAssets)
-                .WithReferenceAssemblies(referenceAssemblyInfos)
-                .WithDirectReferences(directReferences)
-                .WithDependencyReferences(dependencyReferences)
-                .WithReferenceProjectInfos(referenceProjects)
-                .WithRuntimePackAssets(runtimePackAssets)
-                .WithCompilationOptions(compilationOptions)
-                .WithReferenceAssembliesPath(referenceAssembliesPath)
-                .WithRuntimeFileResolver(runtimeFileResolver)
-                .WithPackagesThatWereFiltered(GetFilteredPackages());
-
-            if (CompileReferences.Length > 0)
-            {
-                builder = builder.WithCompileReferences(ReferenceInfo.CreateReferenceInfos(CompileReferences));
-            }
-
-            var resolvedNuGetFileInfos = ResolvedNuGetFiles.Select(f => new ResolvedFile(f, false))
-                                .Concat(ResolvedRuntimeTargetsFiles.Select(f => new ResolvedFile(f, true)));
-            builder = builder.WithResolvedNuGetFiles(resolvedNuGetFileInfos);
-
-            var userRuntimeAssemblies = UserRuntimeAssemblies.Select(i =>
-            {
-                string destinationSubDir = i.GetMetadata(MetadataKeys.DestinationSubDirectory);
-                string destinationSubPath = string.IsNullOrEmpty(destinationSubDir) ? null : Path.Combine(destinationSubDir, Path.GetFileName(i.ItemSpec));
-                return (new AbsolutePath(Path.GetFullPath(TaskEnvironment.GetAbsolutePath(i.ItemSpec).Value)), destinationSubPath);
-            }).ToArray();
-            return builder.Build(userRuntimeAssemblies);
+            return DependencyManifest.Create(this, projectPath.Value, lockFile, runtimeGraph, referenceAssembliesPath,
+                path => Path.GetFullPath(TaskEnvironment.GetAbsolutePath(path).Value), runtimeFileResolver);
         }
 
         protected void WriteDependencyContext(DependencyContext dependencyContext, AbsolutePath depsFilePath)
         {
-            var writer = new DependencyContextWriter();
-            using (var fileStream = File.Create(TaskEnvironment.GetOutputPath(depsFilePath.Value)))
-            {
-                writer.Write(dependencyContext, fileStream);
-            }
+            DependencyManifest.Write(dependencyContext, TaskEnvironment.GetOutputPath(depsFilePath.Value).Value);
             _filesWritten.Add(new TaskItem(depsFilePath.OriginalValue));
-
-            if (ValidRuntimeIdentifierPlatformsForAssets != null)
-            {
-                var affectedLibs = new List<string>();
-                var affectedRids = new List<string>();
-                foreach (var lib in dependencyContext.RuntimeLibraries)
-                {
-                    var warnOnRids = lib.RuntimeAssemblyGroups.Select(g => g.Runtime).Where(ShouldWarnOnRuntimeIdentifier)
-                        .Concat(lib.NativeLibraryGroups.Select(g => g.Runtime).Where(ShouldWarnOnRuntimeIdentifier));
-                    if (warnOnRids.Any())
-                    {
-                        affectedLibs.Add(lib.Name);
-                        affectedRids.AddRange(warnOnRids);
-                    }
-                }
-
-                if (affectedRids.Count > 0)
-                {
-                    affectedLibs.Sort();
-                    affectedRids.Sort();
-                    Log.LogWarning(Strings.NonPortableRuntimeIdentifierDetected, string.Join(", ", affectedRids.Distinct()), string.Join(", ", affectedLibs.Distinct()));
-                }
-            }
-        }
-
-        private bool ShouldWarnOnRuntimeIdentifier(string runtimeIdentifier)
-        {
-            if (string.IsNullOrEmpty(runtimeIdentifier))
-                return false;
-
-            int separator = runtimeIdentifier.LastIndexOf('-');
-            string platform = separator < 0
-                ? runtimeIdentifier
-                : runtimeIdentifier.Substring(0, separator);
-
-            return Array.IndexOf(ValidRuntimeIdentifierPlatformsForAssets, platform.ToLowerInvariant()) == -1;
+            DependencyManifest.CheckRuntimeIdentifiers(dependencyContext, ValidRuntimeIdentifierPlatformsForAssets, (rids, libraries) =>
+                Log.LogWarning(Strings.NonPortableRuntimeIdentifierDetected, rids, libraries));
         }
 
         protected override void ExecuteCore()
