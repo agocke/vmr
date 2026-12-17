@@ -110,7 +110,7 @@ internal static class Program
         {
             using JsonDocument document = JsonDocument.Parse(File.ReadAllText(file));
             JsonElement invocation = document.RootElement;
-            if (invocation.GetProperty("taskType").GetString() != "Microsoft.CodeAnalysis.BuildTasks.CompileManaged")
+            if (invocation.GetProperty("taskType").GetString() != "GenBuild.Tasks.DeclaredExec")
             {
                 continue;
             }
@@ -118,23 +118,26 @@ internal static class Program
             compilerCount++;
             JsonElement parameters = invocation.GetProperty("parameters");
             JsonElement trees = parameters.GetProperty("DeclaredOutputTrees").GetProperty("items");
-            Require(trees.GetArrayLength() == 1, "CompileManaged must declare exactly one generated-source tree.");
+            Require(trees.GetArrayLength() == 1, "The compiler action must declare exactly one generated-source tree.");
             JsonElement tree = trees[0];
             Require(tree.GetProperty("itemSpec").GetString() == root, "Formatter changed the exact tree root.");
             JsonElement metadata = tree.GetProperty("metadata");
             Require(metadata.GetProperty("ArchiveFile").GetString() == root + ".tree.zip", "Wrong tree archive metadata.");
             Require(metadata.GetProperty("DyndepFile").GetString() == root + ".tree.dd", "Wrong tree dyndep metadata.");
             Require(metadata.GetProperty("ReceiptFile").GetString() == root + ".tree.json", "Wrong tree receipt metadata.");
-            JsonElement mapping = parameters.GetProperty("PathMappings").GetProperty("items")
-                .EnumerateArray().Where(item => root.StartsWith(item.GetProperty("itemSpec").GetString()!,
-                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                .OrderByDescending(item => item.GetProperty("itemSpec").GetString()!.Length).First();
-            string mappedRoot = mapping.GetProperty("metadata").GetProperty("MappedPath").GetString()! +
-                root[mapping.GetProperty("itemSpec").GetString()!.Length..].Replace('\\', '/');
+            string response = File.ReadAllText(Directory.GetFiles(graph + ".actions", "*.rsp").Single());
+            int start = response.LastIndexOf("/pathmap:", StringComparison.Ordinal) + "/pathmap:".Length;
+            string[] mapping = response[start..].Split(" /generatedfilesarchive:", StringSplitOptions.None)[0]
+                .Trim().Trim('"').Split(',').Select(pair => pair.Split('='))
+                .Where(pair => root.StartsWith(pair[0], StringComparison.Ordinal))
+                .OrderByDescending(pair => pair[0].Length).First();
+            string mappedRoot = mapping[1] + root[mapping[0].Length..].Replace('\\', '/');
             Require(mappedRoot == logicalRoot, $"Captured path mapping changed: {mappedRoot} != {logicalRoot}");
+            Require(response.Contains(root + ".tree.zip") && !parameters.TryGetProperty("CompilerArguments", out _),
+                "The direct compiler, not the tree utility, must own the archive argument.");
         }
 
-        Require(compilerCount == 1, "Consumer must have exactly one CompileManaged action.");
+        Require(compilerCount == 1, "Consumer must have exactly one DeclaredExec tree index.");
         Require(File.ReadAllText(graph).Contains("dyndep =", StringComparison.Ordinal),
             "Generated tree materialization must consume Ninja dyndep.");
     }
@@ -151,7 +154,7 @@ internal static class Program
         string invocation = Directory.GetFiles(graph + ".actions", "*.json").Single(file =>
         {
             using JsonDocument document = JsonDocument.Parse(File.ReadAllText(file));
-            return document.RootElement.GetProperty("taskType").GetString() == "Microsoft.CodeAnalysis.BuildTasks.CompileManaged";
+            return document.RootElement.GetProperty("taskType").GetString() == "GenBuild.Tasks.DeclaredExec";
         });
         byte[] archive = File.ReadAllBytes(root + ".tree.zip");
         byte[] receipt = File.ReadAllBytes(root + ".tree.json");
@@ -285,7 +288,7 @@ internal static class Program
             root.Contains("\\genbuild-smoke\\", StringComparison.Ordinal), "Cleaning tests require an isolated smoke fixture.");
         string[] manifests = Directory.GetFiles(graph + ".actions", "*.json");
         string invocation = manifests.Single(file =>
-            JsonNode.Parse(File.ReadAllText(file))!["taskType"]!.GetValue<string>() == "Microsoft.CodeAnalysis.BuildTasks.CompileManaged");
+            JsonNode.Parse(File.ReadAllText(file))!["taskType"]!.GetValue<string>() == "GenBuild.Tasks.DeclaredExec");
         string[] outputs = manifests.SelectMany(file => DeclaredFiles(file, "DeclaredOutputs")).Distinct().ToArray();
         string[] inputs = manifests.SelectMany(file => DeclaredFiles(file, "DeclaredInputs"))
             .Where(file => !outputs.Contains(file)).Distinct().ToArray();

@@ -5,8 +5,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+#if !GENBUILD
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
+#endif
 
 namespace Microsoft.DotNet.Build.Tasks.Templating;
 
@@ -28,9 +30,10 @@ namespace Microsoft.DotNet.Build.Tasks.Templating;
 /// </code>
 /// </example>
 /// </summary>
+#if !GENBUILD
 [MSBuildMultiThreadableTask]
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
-public class GenerateFileFromTemplate : Task, IMultiThreadableTask
+public partial class GenerateFileFromTemplate : Task, IMultiThreadableTask
 {
     /// <summary>Injected by MSBuild so paths resolve against the project directory in multithreaded builds.</summary>
     public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
@@ -102,14 +105,7 @@ public class GenerateFileFromTemplate : Task, IMultiThreadableTask
             return false;
         }
 
-        IDictionary<string, string> values = MSBuildListSplitter.GetNamedProperties(Properties, Log);
-        string template = File.ReadAllText(templateFile);
-
-        string result = Replace(template, values);
-
-        // File.WriteAllText writes UTF-8 without a byte-order mark, so compare against the same encoding
-        // to determine whether the on-disk bytes would actually change.
-        byte[] resultBytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(result);
+        byte[] resultBytes = Render(templateFile);
 
         if (SkipUnchanged && FileContentsMatch(outputPath, resultBytes))
         {
@@ -127,9 +123,6 @@ public class GenerateFileFromTemplate : Task, IMultiThreadableTask
 
         return !Log.HasLoggedErrors;
     }
-
-    private static StringComparer PathComparer =>
-        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     private bool ValidateDeclaredFiles(AbsolutePath templateFile, AbsolutePath outputPath)
     {
@@ -156,7 +149,35 @@ public class GenerateFileFromTemplate : Task, IMultiThreadableTask
         return true;
     }
 
-    private static bool FileContentsMatch(AbsolutePath path, byte[] expectedBytes)
+    private partial void LogTemplateWarning(int line, string message) =>
+        Log.LogWarning(null, null, null, TemplateFile, line, 0, 0, 0, message: message);
+
+    private partial void LogPropertyWarning(string message) => Log.LogWarning(message);
+}
+#endif
+
+public partial class GenerateFileFromTemplate
+{
+    private static StringComparer PathComparer =>
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    private partial void LogTemplateWarning(int line, string message);
+
+    private partial void LogPropertyWarning(string message);
+
+    private byte[] Render(string templateFile)
+    {
+        IDictionary<string, string> values = MSBuildListSplitter.GetNamedProperties(Properties, LogPropertyWarning);
+        string template = File.ReadAllText(templateFile);
+
+        string result = Replace(template, values);
+
+        // File.WriteAllText writes UTF-8 without a byte-order mark, so compare against the same encoding
+        // to determine whether the on-disk bytes would actually change.
+        return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(result);
+    }
+
+    private static bool FileContentsMatch(string path, byte[] expectedBytes)
     {
         var fileInfo = new FileInfo(path);
         if (!fileInfo.Exists || fileInfo.Length != expectedBytes.Length)
@@ -243,9 +264,7 @@ public class GenerateFileFromTemplate : Task, IMultiThreadableTask
                     }
                     else
                     {
-                        Log.LogWarning(null, null, null, TemplateFile,
-                            line, 0, 0, 0,
-                            message: $"No property value is available for '{varName}'");
+                        LogTemplateWarning(line, $"No property value is available for '{varName}'");
                     }
 
                     varNameSb.Clear();
@@ -255,9 +274,7 @@ public class GenerateFileFromTemplate : Task, IMultiThreadableTask
 
             if (varNameSb.Length > 0)
             {
-                Log.LogWarning(null, null, null, TemplateFile,
-                            line, 0, 0, 0,
-                            message: "Expected closing bracket for variable placeholder. No substitution will be made.");
+                LogTemplateWarning(line, "Expected closing bracket for variable placeholder. No substitution will be made.");
                 sb.Append("${").Append(varNameSb.ToString());
             }
         }

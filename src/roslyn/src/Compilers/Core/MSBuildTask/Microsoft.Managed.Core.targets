@@ -242,8 +242,15 @@
       <Output TaskParameter="ConfigFileContents" PropertyName="_GeneratedEditorConfigContents" />
     </FormatAnalyzerConfig>
 
+    <WriteText
+      Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(MSBuildActionToolHost)' != ''"
+      Text="$(_GeneratedEditorConfigContents)"
+      File="$(GeneratedMSBuildEditorConfigFile)"
+      DeclaredInputs=""
+      DeclaredOutputs="$(GeneratedMSBuildEditorConfigFile)" />
+
     <WriteAnalyzerConfig
-      Condition="'$(MSBuildHardenedGraph)' == 'true'"
+      Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(MSBuildActionToolHost)' == ''"
       ConfigFileContents="$(_GeneratedEditorConfigContents)"
       FileName="$(GeneratedMSBuildEditorConfigFile)"
       DeclaredInputs=""

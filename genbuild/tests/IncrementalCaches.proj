@@ -16,6 +16,10 @@
   <Import Project="IncrementalCaches.Common.targets" />
   <Import Project="IncrementalCaches.Sdk.targets" />
   <ItemGroup>
+    <AssemblyAttribute Include="Example.BuildAttribute" DiagnosticId="A%3BB%2541" UrlFormat="https://example.invalid/{0}">
+      <_Parameter1>true</_Parameter1>
+      <_Parameter1_TypeName>System.Boolean</_Parameter1_TypeName>
+    </AssemblyAttribute>
     <Compile Include="missing.cs" />
     <ReferencePath Include="missing-reference.dll" />
     <EmbeddedResource Include="missing.resources" Type="Non-Resx" WithCulture="false" />

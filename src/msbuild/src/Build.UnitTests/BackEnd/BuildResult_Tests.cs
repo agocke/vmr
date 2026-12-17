@@ -380,7 +380,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
             BuildRequest request = CreateNewBuildRequest(1, ["Build"]);
             BuildResult original = new(request)
             {
-                ActionGraphPublication = new(graph, "graph contents", [(manifest, Encoding.UTF8.GetBytes("manifest contents"))])
+                ActionGraphPublication = new(graph, [(graph, "graph contents")], [(manifest, Encoding.UTF8.GetBytes("manifest contents"))])
             };
             original.AddResultsForTarget("Build", BuildResultUtilities.GetEmptySucceedingTargetResult());
             BuildResult result = copy switch
@@ -410,7 +410,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
         {
             BuildResult result = new(CreateNewBuildRequest(1, ["Build"]))
             {
-                ActionGraphPublication = new("unused.ninja", "graph contents", [])
+                ActionGraphPublication = new("unused.ninja", [("unused.ninja", "graph contents")], [])
             };
 
             ((ITranslatable)result).Translate(TranslationHelpers.GetWriteTranslator());
@@ -452,7 +452,7 @@ namespace Microsoft.Build.UnitTests.BackEnd
             File.WriteAllText(existing, "existing manifest");
             Directory.CreateDirectory(blocked);
             HardenedActionGraph.Publication publication = new(
-                graph, "replacement graph",
+                graph, [(graph, "replacement graph")],
                 [(added, Encoding.UTF8.GetBytes("new manifest")), (blocked, Encoding.UTF8.GetBytes("blocked manifest"))]);
 
             Exception exception = Should.Throw<Exception>(() => publication.Publish());

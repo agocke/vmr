@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Ships separately from MSBuild: netstandard2.0 and only long-standing Framework/Utilities APIs. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.Build.Framework" HintPath="$(GenBuildMSBuildFrameworkAssembly)" Private="false" />
+    <Reference Include="Microsoft.Build.Utilities.Core" HintPath="$(GenBuildMSBuildUtilitiesAssembly)" Private="false" />
+  </ItemGroup>
+  <Target Name="StageTasks" AfterTargets="Build" Condition="'$(GenBuildToolsetDirectory)' != ''">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GenBuildToolsetDirectory)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

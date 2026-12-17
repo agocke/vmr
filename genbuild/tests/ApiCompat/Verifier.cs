@@ -103,6 +103,15 @@ internal static class Verifier
         Require(comparisons == 1, "Expected exactly one source ValidateAssembliesTask action.");
     }
 
+    private static IEnumerable<string> ToolDependencies(JsonElement invocation)
+    {
+        string tool = Path.GetDirectoryName(invocation.GetProperty("taskAssembly").GetString()!)!;
+        string[] files = Path.GetFileName(tool) == "tool-host"
+            ? ["Microsoft.DotNet.ApiCompatibility.dll", "Microsoft.DotNet.ApiSymbolExtensions.dll"]
+            : [];
+        return files.Select(file => Path.Combine(tool, file));
+    }
+
     private static void CheckProducedReferences(string[] args, bool checkGraph)
     {
         string root = args[1];
@@ -154,6 +163,8 @@ internal static class Verifier
             Path.Combine(roslyn, "Microsoft.CodeAnalysis.dll"),
             Path.Combine(roslyn, "Microsoft.CodeAnalysis.CSharp.dll"),
             .. Directory.GetFiles(framework, "*.dll"),
+            // The hosted tool's dependencies, declared beside its assembly.
+            .. ToolDependencies(comparison),
         ];
         if (producesFile)
         {
@@ -204,8 +215,7 @@ internal static class Verifier
         string output = File.ReadAllText(outputFile);
         string comparison = invocations.Single(entry =>
             entry.Invocation.GetProperty("taskType").GetString() == "Microsoft.DotNet.ApiCompat.Task.ValidateAssembliesTask").File;
-        string compiler = invocations.Single(entry =>
-            entry.Invocation.GetProperty("taskType").GetString() == "Microsoft.CodeAnalysis.BuildTasks.CompileManaged").File;
+        string compiler = Directory.GetFiles(Path.Combine(root, "build.ninja.actions"), "*.rsp").Single();
         int comparisonIndex = output.IndexOf(comparison, StringComparison.Ordinal);
         Require(comparisonIndex >= 0, "The existing graph did not execute ApiCompat: " + testCase);
         Require(output.Contains(compiler, StringComparison.Ordinal) == expectCompile,

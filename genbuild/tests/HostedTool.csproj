@@ -1,0 +1,20 @@
+<Project>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Copies Condition="'$(Copies)' == ''">2</Copies>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="HostedTool.cs" />
+    <Reference Include="$(MSBuildToolsPath)/tool-host/GenBuild.ToolHost.dll" Private="false" />
+    <SourceText Include="input file.txt" Caption="one%3Btwo" />
+  </ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+  <UsingTask TaskName="Fixture.FormatText" AssemblyFile="$(TargetPath)" />
+  <Target Name="Format" AfterTargets="Build">
+    <Fixture.FormatText DeclaredTool="hosted" Sources="@(SourceText)" Prefix="a;b" Uppercase="true"
+                        Copies="$(Copies)" Destination="result.txt"
+                        DeclaredInputs="@(SourceText)" DeclaredOutputs="result.txt" />
+  </Target>
+</Project>

@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Resources;
-using System.Text.Json;
 
 [assembly: AssemblyCompany("Company \"quote\" \\ value")]
 [assembly: AssemblyCopyright("Copyright (c) satellite fixture")]
@@ -18,9 +17,9 @@ internal static class Program
 {
     private static void Main(string[] args)
     {
-        if (args[0] == "staged-graph")
+        if (args[0] == "direct-graph")
         {
-            CheckStagedGraph(args[1]);
+            CheckDirectGraph(args[1]);
             return;
         }
 
@@ -66,26 +65,19 @@ internal static class Program
         Console.WriteLine("Satellite identities, attributes and translated resources verified: " + args[0]);
     }
 
-    private static void CheckStagedGraph(string graph)
+    private static void CheckDirectGraph(string graph)
     {
         int compilers = 0;
-        foreach (string file in Directory.GetFiles(graph + ".actions", "*.json"))
+        foreach (string command in File.ReadLines(graph).Where(line => line.StartsWith("  command = ") && line.Contains("/csc.dll")))
         {
-            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(file));
-            JsonElement invocation = document.RootElement;
-            if (invocation.GetProperty("taskType").GetString() != "Microsoft.CodeAnalysis.BuildTasks.CompileManaged")
-            {
-                continue;
-            }
-
             compilers++;
-            JsonElement parameters = invocation.GetProperty("parameters");
-            if (!parameters.TryGetProperty("ArgumentPaths", out JsonElement paths) ||
-                paths.GetProperty("items").GetArrayLength() == 0 ||
-                !parameters.TryGetProperty("SandboxArguments", out JsonElement arguments) ||
-                !arguments.GetProperty("scalar").GetString().Contains("/__MSBuildSandbox Path/operand ", StringComparison.Ordinal))
+            string file = Directory.GetFiles(graph + ".actions", "*.rsp").Single(path => command.Contains("@" + path));
+            string response = File.ReadAllText(file);
+            if (command.Contains("--invocation") || !command.Contains("/noconfig") ||
+                response.Contains("/__MSBuildSandbox Path/operand ") || !response.Contains("/deterministic+") ||
+                !response.Contains("/pathmap:"))
             {
-                throw new Exception("Primary and satellite compilers must all carry staging and typed argument bindings.");
+                throw new Exception("Expected direct deterministic compiler commands with resolved paths.");
             }
         }
 

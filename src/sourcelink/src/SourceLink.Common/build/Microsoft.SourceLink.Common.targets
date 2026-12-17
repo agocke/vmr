@@ -72,8 +72,14 @@
       <SourceLink Condition="'$(_SourceLinkContent)' != ''">$(_SourceLinkFilePath)</SourceLink>
     </PropertyGroup>
 
+    <WriteText
+      Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(MSBuildActionToolHost)' != '' and '$(_SourceLinkContent)' != ''"
+      File="$(_SourceLinkFilePath)"
+      Text="$(_SourceLinkContent)"
+      DeclaredInputs="" DeclaredOutputs="$(_SourceLinkFilePath)" />
+
     <Microsoft.SourceLink.Common.WriteSourceLink
-      Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(_SourceLinkContent)' != ''"
+      Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(MSBuildActionToolHost)' == '' and '$(_SourceLinkContent)' != ''"
       OutputFile="$(_SourceLinkFilePath)"
       SourceLinkContent="$(_SourceLinkContent)"
       DeclaredInputs="" DeclaredOutputs="$(_SourceLinkFilePath)" />

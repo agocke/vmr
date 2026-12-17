@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../tool-host/GenBuild.ToolHost.csproj" Private="false" />
+    <Reference Include="System.CodeDom" HintPath="$(GenBuildMSBuildArtifactsDirectory)bin/MSBuild/$(Configuration)/net11.0/System.CodeDom.dll" />
+    <Compile Include="../../src/msbuild/src/Tasks/CodeFragmentGenerator.cs" Link="CodeFragmentGenerator.cs" />
+    <Compile Include="../../src/msbuild/src/Tasks/FileIO/DeclaredFileOperations.cs" Link="DeclaredFileOperations.cs" />
+    <Compile Include="../../src/msbuild/src/Tasks/DeclaredXslTransform.cs" Link="DeclaredXslTransform.cs" />
+    <Compile Include="../../src/msbuild/src/Tasks/ResourceHandling/ResXData.cs" Link="ResXData.cs" />
+  </ItemGroup>
+</Project>

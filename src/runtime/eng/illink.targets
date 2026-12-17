@@ -104,7 +104,7 @@
   <UsingTask TaskName="CombineLinkerXmlFiles"
              AssemblyFile="$(ILLinkTasksAssembly)"
              TaskFactory="TaskHostFactory"
-             Condition="'$(ILLinkTasksAssembly)' != ''" />
+             Condition="'$(ILLinkTasksAssembly)' != '' and ('$(MSBuildEmitActionGraph)' == '' or '$(MSBuildActionToolHost)' == '')" />
   <Target Name="_CombineILLinkDescriptorsXmls"
           Condition="'@(ILLinkDescriptorsXmls)' != ''"
           Inputs="@(ILLinkDescriptorsXmls)"
@@ -264,7 +264,9 @@
   <UsingTask TaskName="ILLink"
              AssemblyFile="$(ILLinkTasksAssembly)"
              TaskFactory="TaskHostFactory"
-             Condition="'$(ILLinkTasksAssembly)' != ''" />
+             Condition="'$(ILLinkTasksAssembly)' != '' and '$(MSBuildHardenedGraph)' != 'true'" />
+  <UsingTask TaskName="ILLink.Tasks.FormatILLink" AssemblyFile="$(MSBuildToolsPath)/formatters/GenBuild.Formatters.dll"
+             Condition="'$(MSBuildHardenedGraph)' == 'true'" />
   <Target Name="ILLinkTrimAssembly"
           AfterTargets="CoreCompile"
           BeforeTargets="PrepareInputsForApiCompatValidateAssemblies"
@@ -338,7 +340,7 @@
     <ResolveILLinkInputs AssemblyPaths="$(ILLinkTrimInputAssembly);@(_ILLinkReferenceAssembly)"
                          CompanionFiles="$(_ILLinkTrimSymbolsInput);@(ILLinkAdditionalInput)"
                          ProducedFiles="@(_MSBuildActionOutput)"
-                         ToolFiles="$(ILLinkTasksAssembly);$(_ILLinkToolPath);$(MSBuildActionDotNetHost)"
+                         ToolFiles="$(_ILLinkToolPath);$(MSBuildActionDotNetHost)"
                          ExtraArgs="$(ILLinkArgs)"
                          DeclaredInputs="" DeclaredOutputs=""
                          Condition="'$(MSBuildHardenedGraph)' == 'true'">
@@ -355,19 +357,33 @@
             ToolExe="$(_DotNetHostFileName)"
             ToolPath="$(_DotNetHostDirectory)"
             Condition="'$(MSBuildHardenedGraph)' != 'true'" />
-    <ILLink AssemblyPaths="$(ILLinkTrimInputAssembly)"
-            ReferenceAssemblyPaths="@(_ILLinkReferenceAssembly)"
-            RootAssemblyNames="@(ILLinkTrimInputAssembly)"
-            RootDescriptorFiles="@(ILLinkDescriptorsLibraryBuildXml)"
-            LinkAttributesFiles="@(ILLinkSuppressionsLibraryBuildXml)"
-            SubstitutionsFiles="$(ILLinkSubstitutionsLibraryBuildXml)"
-            OutputDirectory="$(ILLinkTrimOutputPath)"
-            ExtraArgs="$(_ILLinkTaskArgs)"
-            ILLinkPath="$(_ILLinkToolPath)"
-            DotNetHostPath="$(MSBuildActionDotNetHost)"
-            DeclaredInputs="@(_ILLinkDeclaredInput)"
-            DeclaredOutputs="$(ILLinkTrimAssemblyPath);$(_ILLinkTrimOutputSymbols)"
-            Condition="'$(MSBuildHardenedGraph)' == 'true'" />
+    <ItemGroup Condition="'$(MSBuildHardenedGraph)' == 'true'">
+      <!-- The task adapter shares the tool's output directory but is not loaded by illink. -->
+      <_ILLinkDeclaredInput Remove="$(ILLinkTasksAssembly);$([System.IO.Path]::ChangeExtension('$(ILLinkTasksAssembly)', '.deps.json'));$([System.IO.Path]::ChangeExtension('$(ILLinkTasksAssembly)', '.pdb'))" />
+    </ItemGroup>
+    <!-- illink receives its footprint as explicit inputs and outputs in the response file. -->
+    <FormatILLink AssemblyPaths="$(ILLinkTrimInputAssembly)"
+                  ReferenceAssemblyPaths="@(_ILLinkReferenceAssembly)"
+                  RootAssemblyNames="@(ILLinkTrimInputAssembly)"
+                  RootDescriptorFiles="@(ILLinkDescriptorsLibraryBuildXml)"
+                  LinkAttributesFiles="@(ILLinkSuppressionsLibraryBuildXml)"
+                  SubstitutionsFiles="$(ILLinkSubstitutionsLibraryBuildXml)"
+                  OutputDirectory="$(ILLinkTrimOutputPath)"
+                  ExtraArgs="$(_ILLinkTaskArgs)"
+                  ILLinkPath="$(_ILLinkToolPath)"
+                  DotNetHostPath="$(MSBuildActionDotNetHost)"
+                  ExplicitInputs="@(_ILLinkDeclaredInput)"
+                  ExplicitOutputs="$(ILLinkTrimAssemblyPath);$(_ILLinkTrimOutputSymbols)"
+                  DeclaredInputs="" DeclaredOutputs=""
+                  Condition="'$(MSBuildHardenedGraph)' == 'true'">
+      <Output TaskParameter="ResponseFileCommands" PropertyName="_ILLinkResponse" />
+    </FormatILLink>
+    <DeclaredExec Executable="$(MSBuildActionDotNetHost)"
+                  Arguments="$(_ILLinkToolPath)"
+                  ResponseFileCommands="$(_ILLinkResponse)"
+                  DeclaredInputs="@(_ILLinkDeclaredInput)"
+                  DeclaredOutputs="$(ILLinkTrimAssemblyPath);$(_ILLinkTrimOutputSymbols)"
+                  Condition="'$(MSBuildHardenedGraph)' == 'true'" />
   </Target>
 
   <!-- ILLink reporting.

@@ -4,7 +4,6 @@
 #nullable disable
 
 using System.Diagnostics;
-using Microsoft.Build.Framework;
 using NuGet.Packaging.Core;
 using NuGet.ProjectModel;
 
@@ -19,7 +18,7 @@ namespace Microsoft.NET.Build.Tasks
 
             public RuntimeFramework() { }
 
-            public RuntimeFramework(ITaskItem item)
+            public RuntimeFramework(DepsItem item)
             {
                 Name = item.ItemSpec;
                 Version = item.GetMetadata(MetadataKeys.Version);

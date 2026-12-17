@@ -271,9 +271,9 @@ must also be deterministic and independent of the physical checkout/CWD.
 Hardened C# and VB compilation use the zero-I/O
 [FormatCsc](../../../../roslyn/src/Compilers/Core/MSBuildTask/FormatCsc.cs)
 and [FormatVbc](../../../../roslyn/src/Compilers/Core/MSBuildTask/FormatVbc.cs)
-formatters and the independent
-[CompileManaged](../../../../roslyn/src/Compilers/Core/MSBuildTask/CompileManaged.cs)
-action rather than annotating ordinary compiler server, IDE-host and tool-discovery
+formatters, whose response files run through
+[DeclaredExec](../../../../../genbuild/tasks/DeclaredExec.cs),
+rather than annotating ordinary compiler server, IDE-host and tool-discovery
 execution path.
 
 Build imports the pinned compiler/tool catalog from the packaged
@@ -349,6 +349,10 @@ but supply discovery results and context explicitly. For example,
 shares GenerateDepsFile's dependency-model construction and JSON writer without
 its build-engine object caches, timestamp version caches, installation-root
 lookup or project-output existence/fallback search.
+The [hosted adapter](../../../../../genbuild/sdk-tools/WriteDepsFile.cs) binds
+`ToolItem` instead of `ITaskItem`. It shares the SDK model sources and declares
+the model libraries, not the MSBuild task assembly. This is not a `WriteText`
+case: the text depends on file contents unavailable during construction.
 
 The deps writer reads declared assets JSON, the RID graph for self-contained
 builds, and emitted runtime binaries when file versions are requested. Main
@@ -602,9 +606,9 @@ Roslyn's hardened editorconfig target uses this composition:
   <Output TaskParameter="ConfigFileContents"
           PropertyName="_GeneratedEditorConfigContents" />
 </FormatAnalyzerConfig>
-<WriteAnalyzerConfig
-  ConfigFileContents="$(_GeneratedEditorConfigContents)"
-  FileName="$(GeneratedMSBuildEditorConfigFile)"
+<WriteText
+  Text="$(_GeneratedEditorConfigContents)"
+  File="$(GeneratedMSBuildEditorConfigFile)"
   DeclaredInputs="" DeclaredOutputs="$(GeneratedMSBuildEditorConfigFile)" />
 ```
 
@@ -621,9 +625,11 @@ Ordinary builds retain `GenerateMSBuildEditorConfig` and its comparison
 behavior; both paths share the serializer.
 
 SourceLink uses the same split: `FormatSourceLink` shares the existing JSON
-serializer, and `WriteSourceLink` publishes its exact text without comparing a
+serializer, and `WriteText` publishes its exact text without comparing a
 previous file. The compiler's `SourceLink` path and `FileWrites` are selected
 from the formatter result during construction, not returned by the file action.
+Without `MSBuildActionToolHost`, hardened builds retain `WriteAnalyzerConfig`
+and `WriteSourceLink` for these two writes.
 An empty mapping result clears the compiler property and emits no output action.
 Do not probe/delete stale JSON to decide the compiler's inputs: in hardened mode
 that stale file remains unreferenced. Ordinary generation retains its existing

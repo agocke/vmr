@@ -5,13 +5,16 @@ using System;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+#if !GENBUILD
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
+#endif
 
 namespace Microsoft.DotNet.Arcade.Sdk;
 
+#if !GENBUILD
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
-public sealed class RegexReplaceFile : Task, IMultiThreadableTask
+public sealed partial class RegexReplaceFile : Task, IMultiThreadableTask
 {
     /// <summary>Injected by MSBuild so paths resolve against the project directory in multithreaded builds.</summary>
     public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
@@ -38,16 +41,24 @@ public sealed class RegexReplaceFile : Task, IMultiThreadableTask
         AbsolutePath outputPath = TaskEnvironment.GetOutputPath(OutputFile.ItemSpec);
         string logicalInputPath = TaskEnvironment.GetAbsolutePath(InputFile.ItemSpec).GetCanonicalForm();
         string logicalOutputPath = TaskEnvironment.GetAbsolutePath(OutputFile.ItemSpec).GetCanonicalForm();
-        if (TaskEnvironment.IsSandboxed
-            && string.Equals(logicalInputPath, logicalOutputPath, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        if (TaskEnvironment.IsSandboxed && ReplaceTextFile.SamePath(logicalInputPath, logicalOutputPath))
         {
             Log.LogError("Sandboxed file replacement requires distinct input and output paths.");
             return false;
         }
 
-        string contents = Regex.Replace(File.ReadAllText(inputPath), Pattern, Replacement);
         Directory.CreateDirectory(TaskEnvironment.GetExecutionDirectory(Path.GetDirectoryName(logicalOutputPath)));
-        File.WriteAllText(outputPath, contents + Environment.NewLine, new UTF8Encoding(false, true));
+        Rewrite(inputPath, outputPath, Pattern, Replacement);
         return true;
+    }
+}
+#endif
+
+public sealed partial class RegexReplaceFile
+{
+    internal static void Rewrite(string inputPath, string outputPath, string pattern, string replacement)
+    {
+        string contents = Regex.Replace(File.ReadAllText(inputPath), pattern, replacement);
+        File.WriteAllText(outputPath, contents + Environment.NewLine, new UTF8Encoding(false, true));
     }
 }

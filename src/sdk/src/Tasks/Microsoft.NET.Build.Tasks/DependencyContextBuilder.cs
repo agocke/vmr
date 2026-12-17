@@ -4,7 +4,6 @@
 #nullable disable
 
 using System.Diagnostics;
-using Microsoft.Build.Framework;
 using Microsoft.Extensions.DependencyModel;
 using NuGet.Packaging;
 using NuGet.Packaging.Core;
@@ -98,7 +97,7 @@ namespace Microsoft.NET.Build.Tasks
         public DependencyContextBuilder(
             SingleProjectInfo mainProjectInfo,
             bool includeRuntimeFileVersions,
-            ITaskItem[] runtimeFrameworks,
+            DepsItem[] runtimeFrameworks,
             string runtimeIdentifier,
             bool isSelfContained,
             string platformLibraryName,
@@ -270,7 +269,7 @@ namespace Microsoft.NET.Build.Tasks
             return this;
         }
 
-        public DependencyContext Build((AbsolutePath Path, string DestinationSubPath)[] userRuntimeAssemblies = null)
+        public DependencyContext Build((string Path, string DestinationSubPath)[] userRuntimeAssemblies = null)
         {
             CalculateExcludedLibraries();
 
@@ -633,7 +632,7 @@ namespace Microsoft.NET.Build.Tasks
             });
         }
 
-        private ModifiableRuntimeLibrary GetRuntimeLibrary(DependencyLibrary library, (AbsolutePath Path, string DestinationSubPath)[] userRuntimeAssemblies)
+        private ModifiableRuntimeLibrary GetRuntimeLibrary(DependencyLibrary library, (string Path, string DestinationSubPath)[] userRuntimeAssemblies)
         {
             GetCommonLibraryProperties(library,
                 out string hash,
@@ -656,8 +655,8 @@ namespace Microsoft.NET.Build.Tasks
             if (library.Type == "project" && !(referenceProjectInfo is UnreferencedProjectInfo))
             {
                 StringComparer pathComparer = Path.DirectorySeparatorChar == '\\' ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-                (AbsolutePath Path, string DestinationSubPath) assembly = userRuntimeAssemblies is not null
-                    ? userRuntimeAssemblies.FirstOrDefault(p => pathComparer.Equals(p.Path.Value, referenceProjectInfo.RuntimeAssemblyPath))
+                (string Path, string DestinationSubPath) assembly = userRuntimeAssemblies is not null
+                    ? userRuntimeAssemblies.FirstOrDefault(p => pathComparer.Equals(p.Path, referenceProjectInfo.RuntimeAssemblyPath))
                     : default;
                 string destinationSubPath = string.IsNullOrEmpty(assembly.Path)
                     ? referenceProjectInfo.RuntimeAssemblyDestinationSubPath : assembly.DestinationSubPath;
@@ -839,18 +838,19 @@ namespace Microsoft.NET.Build.Tasks
 
             if (_includeRuntimeFileVersions)
             {
+#if GENBUILD
+                throw new InvalidOperationException("File versions require a declared input resolver.");
+#else
                 string fileVersion = FileUtilities.GetFileVersion(fullPath).ToString();
                 string assemblyVersion = FileUtilities.TryGetAssemblyVersion(fullPath)?.ToString();
                 return new RuntimeFile(path, assemblyVersion, fileVersion, localPath);
+#endif
             }
             else
             {
                 return new RuntimeFile(path, null, null, localPath);
             }
         }
-
-        private RuntimeFile CreateRuntimeFile(string path, AbsolutePath fullPath, string localPath = null)
-            => CreateRuntimeFile(path, fullPath.Value, localPath);
 
         private static IEnumerable<ResourceAssembly> CreateResourceAssemblies(IEnumerable<ResourceAssemblyInfo> resourceAssemblyInfos)
         {

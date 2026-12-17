@@ -1,0 +1,33 @@
+T:System.IO.File;Declare the file and let the tool perform I/O
+T:System.IO.Directory;Declare the files and let the tool perform I/O
+T:System.IO.FileSystemInfo;Do not inspect the filesystem during formatting
+T:System.IO.FileInfo;Do not inspect the filesystem during formatting
+T:System.IO.DirectoryInfo;Do not inspect the filesystem during formatting
+T:System.IO.DriveInfo;Do not inspect the filesystem during formatting
+T:System.IO.FileStream;Declare the file and let the tool perform I/O
+T:System.IO.StreamReader;Let the tool perform I/O
+T:System.IO.StreamWriter;Let the tool perform I/O
+T:System.IO.RandomAccess;Let the tool perform I/O
+T:System.IO.FileSystemWatcher;Do not inspect the filesystem during formatting
+T:System.IO.MemoryMappedFiles.MemoryMappedFile;Let the tool perform I/O
+T:System.IO.Compression.ZipFile;Let the tool perform I/O
+M:System.IO.Path.GetTempFileName;Let the executor manage temporary files
+M:System.IO.Path.GetTempPath;Let the executor manage temporary files
+M:System.IO.Path.GetFullPath(System.String);Resolve paths relative to the declared project directory
+M:System.Xml.XmlReader.Create;Let the tool perform I/O
+M:System.Xml.XmlWriter.Create;Let the tool perform I/O
+M:System.Xml.XmlDocument.Load;Let the tool perform I/O
+M:System.Xml.XmlDocument.Save;Let the tool perform I/O
+M:System.Xml.Linq.XDocument.Load;Let the tool perform I/O
+M:System.Xml.Linq.XDocument.Save;Let the tool perform I/O
+M:System.Xml.Linq.XElement.Load;Let the tool perform I/O
+M:System.Xml.Linq.XElement.Save;Let the tool perform I/O
+M:System.Reflection.Assembly.LoadFrom;Do not load tool assemblies during formatting
+M:System.Reflection.Assembly.LoadFile;Do not load tool assemblies during formatting
+T:System.Environment;Use explicit parameters or the construction environment
+P:Microsoft.Build.Framework.TaskEnvironment.Fallback;Use the injected construction environment
+T:Microsoft.Build.Utilities.ToolTask;Format arguments and let DeclaredExec launch the tool
+T:System.Diagnostics.Process;Format arguments and let DeclaredExec launch the process
+T:System.Diagnostics.ProcessStartInfo;Format arguments and let DeclaredExec launch the process
+T:System.Runtime.InteropServices.DllImportAttribute;Leave native calls to the tool
+T:System.Runtime.InteropServices.LibraryImportAttribute;Leave native calls to the tool

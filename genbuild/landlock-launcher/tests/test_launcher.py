@@ -60,7 +60,7 @@ class LandlockLauncherTests(unittest.TestCase):
         policy_path.write_bytes(data)
         return policy_path
 
-    def run_launcher(self, mode, *args, policy_records=None, policy_data=None, **kwargs):
+    def run_launcher(self, mode, *args, policy_records=None, policy_data=None, outputs=(), **kwargs):
         policy_path = self.write_policy(data=policy_data, records=policy_records)
         environment = os.environ.copy()
         for name in (
@@ -75,6 +75,7 @@ class LandlockLauncherTests(unittest.TestCase):
                 str(LAUNCHER),
                 "--policy",
                 str(policy_path),
+                *(arg for output in outputs for arg in ("--output", str(output))),
                 "--",
                 str(FIXTURE),
                 mode,
@@ -132,6 +133,32 @@ class LandlockLauncherTests(unittest.TestCase):
     def test_exact_allowed_file_is_readable(self):
         result = self.run_launcher("read", self.allowed_file, policy_records=self.standard_records())
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_tool_uses_fresh_output_without_reading_siblings(self):
+        output = self.allowed_dir / "output"
+        for previous in (None, b"previous"):
+            if previous is not None:
+                output.write_bytes(previous)
+            result = self.run_launcher("tool-output", output, self.sibling_file,
+                                       outputs=[output], policy_records=self.standard_records())
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output.read_bytes(), b"new")
+
+    def test_failed_tool_restores_previous_outputs(self):
+        missing = self.root / "missing"
+        result = self.run_launcher("exit", outputs=[self.outside_file, missing],
+                                   policy_records=self.standard_records())
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertEqual(self.outside_file.read_bytes(), b"outside\n")
+        self.assertFalse(missing.exists())
+        self.assertEqual(list(self.root.glob("*.genbuild-*")), [])
+
+    def test_success_does_not_publish_an_untouched_output(self):
+        result = self.run_launcher("read", self.allowed_file, outputs=[self.outside_file],
+                                   policy_records=self.standard_records())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("tool did not produce", result.stderr)
+        self.assertEqual(self.outside_file.read_bytes(), b"outside\n")
 
     def test_file_symlink_to_regular_input_is_allowed(self):
         file_link = self.root / "allowed-link.txt"

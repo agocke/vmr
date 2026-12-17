@@ -3,13 +3,12 @@
 
 using System;
 using System.Collections.Generic;
-using Microsoft.Build.Utilities;
 
 namespace Microsoft.DotNet.Build.Tasks.Templating;
 
 internal static class MSBuildListSplitter
 {
-    public static IDictionary<string, string> GetNamedProperties(string[] input, TaskLoggingHelper log)
+    public static IDictionary<string, string> GetNamedProperties(string[] input, Action<string> logWarning)
     {
         Dictionary<string, string> values = new(StringComparer.OrdinalIgnoreCase);
         if (input == null)
@@ -22,14 +21,14 @@ internal static class MSBuildListSplitter
             int splitIdx = item.IndexOf('=');
             if (splitIdx < 0)
             {
-                log.LogWarning($"Property: {item} does not have a valid '=' separator");
+                logWarning($"Property: {item} does not have a valid '=' separator");
                 continue;
             }
 
             string key = item.Substring(0, splitIdx).Trim();
             if (string.IsNullOrEmpty(key))
             {
-                log.LogWarning($"Property: {item} does not have a valid property name");
+                logWarning($"Property: {item} does not have a valid property name");
                 continue;
             }
 

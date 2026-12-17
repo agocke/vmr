@@ -43,10 +43,13 @@
       <Output TaskParameter="OutputFile" ItemName="FileWrites" />
     </WriteCodeFragment>
 
+    <PropertyGroup Condition="'$(MSBuildActionToolHost)' != ''">
+      <_InternalsVisibleToCodeDom>$(MSBuildToolsPath)/tool-host/System.CodeDom.dll</_InternalsVisibleToCodeDom>
+    </PropertyGroup>
     <WriteCodeFragment AssemblyAttributes="@(_InternalsVisibleToAttribute)"
                        Language="$(Language)"
                        OutputFile="$(GeneratedInternalsVisibleToFile)"
-                       DeclaredInputs=""
+                       DeclaredInputs="$(_InternalsVisibleToCodeDom)"
                        DeclaredOutputs="$(GeneratedInternalsVisibleToFile)"
                        Condition="'$(MSBuildHardenedGraph)' == 'true'" />
 

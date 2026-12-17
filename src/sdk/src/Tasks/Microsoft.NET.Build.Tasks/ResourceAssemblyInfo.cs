@@ -3,7 +3,6 @@
 
 #nullable disable
 
-using Microsoft.Build.Framework;
 
 namespace Microsoft.NET.Build.Tasks
 {
@@ -18,7 +17,7 @@ namespace Microsoft.NET.Build.Tasks
             RelativePath = relativePath;
         }
 
-        public static ResourceAssemblyInfo CreateFromReferenceSatellitePath(ITaskItem referenceSatellitePath)
+        public static ResourceAssemblyInfo CreateFromReferenceSatellitePath(DepsItem referenceSatellitePath)
         {
             string destinationSubDirectory = referenceSatellitePath.GetMetadata("DestinationSubDirectory");
 

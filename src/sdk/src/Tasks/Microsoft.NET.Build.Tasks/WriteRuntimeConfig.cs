@@ -2,20 +2,21 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Text.Json.Nodes;
+#if !GENBUILD
 using Microsoft.Build.Framework;
+#endif
+using NuGet.ProjectModel;
 
 namespace Microsoft.NET.Build.Tasks;
 
+#if !GENBUILD
 /// <summary>
 /// Writes runtime configuration from explicit metadata and declared JSON inputs.
 /// </summary>
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
 [MSBuildMultiThreadableTask]
-public sealed class WriteRuntimeConfig : GenerateRuntimeConfigurationFiles
+public sealed partial class WriteRuntimeConfig : GenerateRuntimeConfigurationFiles
 {
-    public ITaskItem[] DeclaredInputs { get; set; } = [];
-    public ITaskItem[] DeclaredOutputs { get; set; } = [];
-
     protected override void ExecuteCore()
     {
         if (!ValidateOptions())
@@ -23,75 +24,69 @@ public sealed class WriteRuntimeConfig : GenerateRuntimeConfigurationFiles
             return;
         }
 
+        WriteDeclared(
+            path => TaskEnvironment.GetAbsolutePath(path).Value,
+            path => TaskEnvironment.GetInputPath(path).Value,
+            path => LockFileCache.ReadLockFile(path, Log),
+            (path, content) => WriteConfiguration(path, content, "\n"));
+    }
+}
+#endif
+
+public sealed partial class WriteRuntimeConfig
+{
+    public DepsItem[] DeclaredInputs { get; set; } = [];
+    public DepsItem[] DeclaredOutputs { get; set; } = [];
+
+    /// <param name="absolutePath">Maps a path to the absolute path that names it.</param>
+    /// <param name="inputPath">Maps a declared input to the location from which to read it.</param>
+    /// <param name="write">Writes a configuration document to the path that names it.</param>
+    private void WriteDeclared(Func<string, string> absolutePath, Func<string, string> inputPath,
+        Func<string, LockFile> readLockFile, Action<string, JsonObject> write)
+    {
         if ((GenerateProbingPathsToRuntimeConfigDevFile || GenerateHotReloadRuntimeOptionsToRuntimeConfigDevFile) &&
             string.IsNullOrEmpty(RuntimeConfigDevPath))
         {
-            throw new BuildErrorException(Strings.UnsupportedRuntimeConfigParameter, nameof(RuntimeConfigDevPath), RuntimeConfigDevPath);
+            throw new BuildErrorException(Strings.UnsupportedRuntimeConfigParameter, nameof(RuntimeConfigDevPath), RuntimeConfigDevPath ?? string.Empty);
         }
 
-        var lockFile = LockFileCache.ReadLockFile(Input(AssetsFilePath), Log);
-        var configurations = CreateConfigurations(lockFile).ToArray();
-        var outputs = new HashSet<string>(configurations.Select(configuration => TaskEnvironment.GetAbsolutePath(configuration.Path).Value), PathComparer);
+        var lockFile = readLockFile(Input(AssetsFilePath));
+        var builder = new RuntimeConfiguration(this, () =>
+            string.IsNullOrEmpty(UserRuntimeConfig) ? null : RuntimeConfiguration.ReadUserRuntimeOptionsFile(Input(UserRuntimeConfig)));
+        var configurations = builder.Create(lockFile).ToArray();
+        var outputs = new HashSet<string>(configurations.Select(configuration => absolutePath(configuration.Path)), PathComparer);
         if (outputs.Count != configurations.Length || DeclaredOutputs.Length != outputs.Count ||
-            !outputs.SetEquals(DeclaredOutputs.Select(item => TaskEnvironment.GetAbsolutePath(item.ItemSpec).Value)))
+            !outputs.SetEquals(DeclaredOutputs.Select(item => absolutePath(item.ItemSpec))))
         {
             throw new BuildErrorException(Strings.UnsupportedRuntimeConfigParameter, nameof(DeclaredOutputs), string.Join(";", DeclaredOutputs.Select(item => item.ItemSpec)));
         }
 
         foreach (var configuration in configurations)
         {
-            NormalizeProbingPaths(configuration.Content);
+            RuntimeConfiguration.NormalizeProbingPaths(configuration.Content);
         }
 
         foreach (var configuration in configurations)
         {
-            WriteConfiguration(configuration.Path, configuration.Content, "\n");
+            write(configuration.Path, configuration.Content);
         }
-    }
 
-    protected override JsonObject? ReadUserRuntimeOptions() =>
-        string.IsNullOrEmpty(UserRuntimeConfig) ? null : ReadUserRuntimeOptionsFile(Input(UserRuntimeConfig));
-
-    private string Input(string path)
-    {
-        if (string.IsNullOrEmpty(path))
+        string Input(string? path)
         {
-            throw new BuildErrorException(Strings.UnsupportedRuntimeConfigParameter, nameof(DeclaredInputs), path);
-        }
+            if (string.IsNullOrEmpty(path))
+            {
+                throw new BuildErrorException(Strings.UnsupportedRuntimeConfigParameter, nameof(DeclaredInputs), path ?? string.Empty);
+            }
 
-        string logicalPath = TaskEnvironment.GetAbsolutePath(path).Value;
-        if (!DeclaredInputs.Any(item => PathComparer.Equals(TaskEnvironment.GetAbsolutePath(item.ItemSpec).Value, logicalPath)))
-        {
-            throw new BuildErrorException(Strings.UndeclaredRuntimeConfigInput, logicalPath);
-        }
+            string logicalPath = absolutePath(path);
+            if (!DeclaredInputs.Any(item => PathComparer.Equals(absolutePath(item.ItemSpec), logicalPath)))
+            {
+                throw new BuildErrorException(Strings.UndeclaredRuntimeConfigInput, logicalPath);
+            }
 
-        return TaskEnvironment.GetInputPath(path).Value;
+            return inputPath(path);
+        }
     }
 
     private static StringComparer PathComparer => Path.DirectorySeparatorChar == '\\' ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-
-    private static void NormalizeProbingPaths(JsonObject content)
-    {
-        JsonNode? value = content["runtimeOptions"]?["additionalProbingPaths"];
-        if (value is null)
-        {
-            return;
-        }
-
-        if (value is not JsonArray paths)
-        {
-            throw new BuildErrorException(Strings.UnsupportedRuntimeConfigParameter, "additionalProbingPaths", value.ToJsonString());
-        }
-
-        for (int i = 0; i < paths.Count; i++)
-        {
-            if (paths[i] is not JsonValue item || !item.TryGetValue<string>(out string? path) || string.IsNullOrEmpty(path) ||
-                path[0] is '/' or '\\' || (path.Length > 1 && path[1] == ':'))
-            {
-                throw new BuildErrorException(Strings.UnsupportedRuntimeConfigParameter, "additionalProbingPaths", paths[i]?.ToJsonString() ?? "null");
-            }
-
-            paths[i] = JsonValue.Create(path.Replace('\\', '/').TrimEnd('/'));
-        }
-    }
 }

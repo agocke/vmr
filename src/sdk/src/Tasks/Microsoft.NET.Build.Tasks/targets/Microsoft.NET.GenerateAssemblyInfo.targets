@@ -211,10 +211,13 @@ Copyright (c) .NET Foundation. All rights reserved.
       <Output TaskParameter="OutputFile" ItemName="FileWrites" />
     </WriteCodeFragment>
 
+    <PropertyGroup Condition="'$(MSBuildActionToolHost)' != ''">
+      <_AssemblyInfoCodeDom>$(MSBuildToolsPath)/tool-host/System.CodeDom.dll</_AssemblyInfoCodeDom>
+    </PropertyGroup>
     <WriteCodeFragment AssemblyAttributes="@(AssemblyAttribute)"
                        Language="$(Language)"
                        OutputFile="$(GeneratedAssemblyInfoFile)"
-                       DeclaredInputs=""
+                       DeclaredInputs="$(_AssemblyInfoCodeDom)"
                        DeclaredOutputs="$(GeneratedAssemblyInfoFile)"
                        Condition="'$(MSBuildHardenedGraph)' == 'true'" />
 

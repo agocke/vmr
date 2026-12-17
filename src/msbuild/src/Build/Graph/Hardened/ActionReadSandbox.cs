@@ -144,7 +144,7 @@ internal sealed class ActionReadSandbox
         return true;
     }
 
-    internal byte[] Policy(IEnumerable<string> inputs, IEnumerable<string> tools, string manifest, string executable)
+    internal byte[] Policy(IEnumerable<string> inputs, IEnumerable<string> tools, string? manifest, string executable)
     {
         SortedDictionary<string, bool> files = new(StringComparer.Ordinal);
         foreach (string path in inputs)
@@ -162,7 +162,11 @@ internal sealed class ActionReadSandbox
             files[path] = false;
         }
 
-        files[manifest] = false;
+        if (manifest is not null)
+        {
+            files[manifest] = false;
+        }
+
         foreach (string path in _executables)
         {
             files[path] = true;

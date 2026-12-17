@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>genbuild</ToolCommandName>
+    <PackageId>Microsoft.DotNet.GenBuild</PackageId>
+    <PackageDescription>Standalone experimental MSBuild action-graph compiler.</PackageDescription>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/dotnet/dotnet/tree/main/genbuild</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>msbuild;build;graph;ninja</PackageTags>
+    <IncludeToolsetFiles Condition="'$(IncludeToolsetFiles)' == ''">false</IncludeToolsetFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <None Update="README.md" Pack="true" PackagePath="\" />
+    <None Include="$(GenBuildToolsetDirectory)**/*"
+          Exclude="$(GenBuildToolsetDirectory)**/*.runtimeconfig.dev.json"
+          Pack="$(IncludeToolsetFiles)"
+          PackagePath="tools/net11.0/any/toolset/%(RecursiveDir)%(Filename)%(Extension)"
+          Visible="false" />
+  </ItemGroup>
+</Project>

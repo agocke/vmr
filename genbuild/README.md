@@ -49,8 +49,7 @@ before skipping component builds: each ships its own Utilities copy.
 
 For isolated builds, `GenBuildOutputDirectory` selects the assembled app;
 `GenBuildAppArtifactsDirectory` routes CLI/toolset intermediates and their NuGet
-project outputs, and `GenBuildNativeHostArtifactsDirectory` routes native-host
-intermediates. The `GenBuildMSBuildArtifactsDirectory`,
+project outputs. The `GenBuildMSBuildArtifactsDirectory`,
 `GenBuildRoslynArtifactsDirectory`, `GenBuildSdkArtifactsDirectory`,
 `GenBuildSourceLinkArtifactsDirectory` and `GenBuildArcadeArtifactsDirectory`
 properties select component build and assembly roots. Standalone Arcade's
@@ -85,7 +84,39 @@ through this target after changing the app location. Use new versions when task
 package contents change; never edit shared package caches or repack cached
 archives by hand.
 
-The standalone pipeline has been validated for runtime's managed-libraries
+To package genbuild itself as a .NET global tool, build and pack the app together
+with its complete toolset:
+
+```sh
+dotnet msbuild genbuild/genbuild.proj -t:PackGenBuildTool \
+  -p:GenBuildToolPackageVersion=12.0.0-genbuild.3 -m:1 -nr:false -bl:{}
+```
+
+The `Microsoft.DotNet.GenBuild` package exposes the `genbuild` command and
+contains the assembled MSBuild engine, SDK/tasks, compilers, and action hosts.
+Install it from the generated local package feed with:
+
+```sh
+dotnet tool install --tool-path /absolute/path/to/tools \
+  --source /absolute/path/to/artifacts/bin/genbuild/Release/packages \
+  Microsoft.DotNet.GenBuild --version 12.0.0-genbuild.3
+```
+
+This replaces an installed MSBuild/SDK for the supported genbuild workflow; it
+does not bundle the .NET runtime. The machine needs a compatible .NET 11
+runtime and BuildXL (`bxl`), or Ninja for `--backend ninja`. Keep the tool installation together when moving it: the
+engine and other runtime files are resolved relative to the installed command.
+Add the tool path to `PATH`, then run:
+
+```sh
+genbuild restore path/Project.csproj -p:Configuration=Release
+genbuild build path/Project.csproj -p:Configuration=Release
+bxl /c:path/obj/genbuild/config.dsc
+```
+
+Restore, graph generation and graph execution remain separate steps.
+
+Before direct tool planning, the standalone pipeline was validated for runtime's managed-libraries
 Release/net11.0/linux-x64 profile after deleting normal runtime artifacts, using
 fresh component outputs and an empty private package cache. The runtime-only
 host completed separate Restore, graph generation and direct Ninja execution:
@@ -103,7 +134,9 @@ from Release outputs with new versions; do not reuse Debug task packages.
 ## Run
 
 Execution requires a compatible .NET 11 runtime, but no installed SDK.
-Keep the entire app directory together when copying it elsewhere.
+Keep the entire app directory together when copying it elsewhere. The packaged
+global tool provides the `genbuild` command; the assembled app can also be run
+directly through `dotnet genbuild.dll`.
 From the VMR root:
 
 ```sh
@@ -227,9 +260,178 @@ The response file selects integration authoring; it does not prebuild runtime
 products or replace the separate direct Ninja execution step. Target/profile
 properties and private runtime artifact/publication paths remain explicit.
 
+## Declared tools
+
+For a new .NET tool that doesn't have a command line, use `DeclaredTool="hosted"`.
+The target declares the footprint and registers the fully qualified type:
+
+```xml
+<UsingTask TaskName="Example.Normalize" AssemblyFile="$(ToolDirectory)/Example.dll" />
+<Target Name="NormalizeText">
+  <Example.Normalize DeclaredTool="hosted" Source="input.txt" Destination="out.txt"
+                     DeclaredInputs="input.txt" DeclaredOutputs="out.txt" />
+</Target>
+```
+
+Reference `$(MSBuildToolsPath)/tool-host/GenBuild.ToolHost.dll` with
+`Private="false"` in the tool project. The implementation is a public class
+with a public parameterless constructor, not an MSBuild task:
+
+```csharp
+namespace Example;
+
+public sealed class Normalize : GenBuild.ITool
+{
+    public required string Source { get; init; }
+    public required string Destination { get; init; }
+
+    public int Execute()
+    {
+        System.IO.File.WriteAllText(Destination, System.IO.File.ReadAllText(Source).Trim());
+        return 0;
+    }
+}
+```
+
+Graph construction records expanded arguments without loading `Example.dll`;
+an earlier action can build it. Genbuild adds the implementation, host and
+runtime files as dependencies. Declare other runfiles explicitly, including
+any managed dependencies beside `Example.dll`. Both backends run the host in
+the project directory. It binds public writable properties by name at execution
+and returns the tool's exit code. No parser or MSBuild runtime
+is required. The host consumes `DeclaredInputs` and `DeclaredOutputs`. A tool
+can also expose matching properties to validate its path parameters against
+the declarations.
+
+Use strings, booleans (including MSBuild's `yes`/`no` and `on`/`off`), numbers, enums, `GenBuild.ToolItem`
+(`ItemSpec` and custom `Metadata`), or one-dimensional arrays of these.
+Scalar strings preserve semicolons; arrays use the expanded item list.
+Empty optional booleans and single-item expressions leave the property's
+default intact. As MSBuild leaves an empty task parameter unset, an empty value
+for an optional nullable string or array (`string?`, `T[]?`) leaves it `null`.
+Other empty strings and arrays are passed through.
+Missing `required` properties, unknown arguments and invalid conversions fail
+at execution. See [HostedTool.csproj](tests/HostedTool.csproj) and
+[HostedTool.cs](tests/HostedTool.cs) for a tool built in the same graph.
+
+To host every file action for a registration, put `TaskFactory="HostedTool"`
+on its `UsingTask` instead of repeating `DeclaredTool="hosted"` on each call.
+This is graph-only metadata, not an `ITaskFactory` implementation. The toolset's
+[GenBuild.tasks](toolset/GenBuild.tasks) registers the file tools, the SDK writers
+and the owner tasks below this way for graph builds only. Project registrations
+take precedence, and ordinary MSBuild still uses its own tasks.
+
+Tools can use two helpers from the host. `ToolLog` reports errors and warnings
+in MSBuild's canonical format; any error fails the action. `DeclaredFiles`
+resolves a path against the declarations: `Input` requires a declared input
+that is not also an output, `Output` requires a declared output and creates
+its directory, and `AreExactly` checks the whole footprint.
+
+[GenBuild.FileTools](file-tools/FileTools.cs) runs through the same typed
+host, with no MSBuild runtime dependencies. When a pure task has already
+formatted the entire file, pass the scalar text directly to `WriteText`:
+
+```xml
+<WriteText File="$(GeneratedMSBuildEditorConfigFile)" Text="$(_GeneratedEditorConfigContents)"
+           DeclaredInputs="" DeclaredOutputs="$(GeneratedMSBuildEditorConfigFile)" />
+```
+
+`WriteText` writes UTF-8 without a BOM. It preserves semicolons and newlines
+and writes zero bytes for empty text. Use `WriteLinesToFile` for an item list
+with a newline after each element. It requires a single matching output,
+`Overwrite=true` and `FailIfNotIncremental=false`. `WriteOnlyWhenDifferent`
+is accepted but never reads an old output. The executor owns incrementality.
+`CopyFiles` validates both vectors before writing. `CompileResources` only
+accepts inline strings, never linked or serialized resources. `WriteCodeFragment`
+shares MSBuild's attribute generator; declare `$(MSBuildToolsPath)/tool-host/System.CodeDom.dll`
+as an input and supply an explicit `OutputFile`. `XslTransformation` shares the
+task's declared mode: XML and stylesheet files only, prohibited DTDs, no
+external resolution and one distinct output per input.
+
+Tasks from other repositories use the same host when their owners share an
+MSBuild-free core. The owner's task source keeps its `ITask` part under
+`#if !GENBUILD`; a toolset assembly compiles the core with `GENBUILD` and an
+`ITool` part with the same parameters. The owner suppresses its registration
+when `MSBuildEmitActionGraph` and `MSBuildActionToolHost` are both set:
+
+| Toolset assembly | Tools |
+| --- | --- |
+| [ArcadeTools](arcade-tools) | `GenerateResxSource`, `RegexReplaceFile`, `ReplaceTextFile`, `GenerateFileFromTemplate`, `ClearAssemblyReferenceVersions`, `GenPartialFacadeSource`, `NotSupportedAssemblyGenerator`, `TranslateSource`, `ValidateXlf` |
+| [RuntimeTools](runtime-tools) | ILLink's `CombineLinkerXmlFiles`, `CreateRuntimeRootILLinkDescriptorFile` |
+| [ApiCompatTools](apicompat-tools) | `ValidateAssembliesTask` |
+| [SdkTools](sdk-tools) | `WriteDepsFile`, `WriteRuntimeConfig`, `GenerateSatelliteAssemblySource` |
+
+In graph builds these replace the task version a repository pins, so the
+toolset must be built from sources matching its pinned packages. Call sites
+declare the tools' managed dependencies, such as ApiCompat's libraries beside
+`GenBuild.ApiCompatTools.dll`. Roslyn comes from the declared compiler inputs.
+Tools write declared outputs directly, never through a temporary sibling.
+
+For an existing CLI, compute the command with a pure zero-I/O task and run it
+with [`DeclaredExec`](tasks/DeclaredExec.cs). Unlike `Exec`, it has no shell:
+`Executable` is an absolute, declared program, each `Arguments` item is one
+argument and nonempty `ResponseFileCommands` becomes a final UTF-8 `@file`.
+`EnvironmentVariables` are added to an otherwise empty environment. The
+process runs in the project directory, a nonzero exit code fails it and it
+returns no values. The compiler targets use this pattern:
+
+```xml
+<FormatCsc DeclaredInputs="" DeclaredOutputs="" ...>
+  <Output TaskParameter="ResponseFileCommands" PropertyName="_HardenedCscResponse" />
+  <Output TaskParameter="CompilerInputs" ItemName="_HardenedCscInput" />
+  <Output TaskParameter="CompilerOutputs" ItemName="_HardenedCscOutput" />
+</FormatCsc>
+<DeclaredExec Executable="$(DOTNET_HOST_PATH)"
+              Arguments="exec;--roll-forward;Major;$(CscDll);/noconfig"
+              ResponseFileCommands="$(_HardenedCscResponse)"
+              DeclaredInputs="$(DOTNET_HOST_PATH);@(_CompilerToolInput);@(_HardenedCscInput)"
+              DeclaredOutputs="@(_HardenedCscOutput)" />
+```
+
+Graph construction lowers `GenBuild.Tasks.DeclaredExec` by its registered
+type name and never loads it; the toolset's [GenBuild.tasks](toolset/GenBuild.tasks)
+registers it. Ordinary MSBuild, including an unmodified SDK, runs
+`GenBuild.Tasks.dll`, which checks the footprint it can verify without a
+sandbox and deletes stale outputs first. See the
+[contract](../src/msbuild/documentation/specs/proposed/hardened-static-graph.md#declared-processes)
+for the full comparison with `Exec`.
+
+Formatters must ship with the toolset, but the program they describe can be
+built by an earlier action. `genbuild/formatters` builds `FormatILLink` from
+the shared ILLink task source with the source-built BannedApiAnalyzers enabled
+by default, so construction never needs a future `ILLink.Tasks.dll`.
+`BannedSymbols.txt` makes direct filesystem, ambient environment, process and
+native calls build errors (`RS0030`). Keep execution code in the separate
+`*.Execution.cs` adapter. This is not isolation. Indirect reads through
+dependencies or item metadata such as `ModifiedTime` still require review.
+
+In either model, move I/O into the external process and declare inputs and
+outputs before execution.
+The executor does not learn dependencies from a post-execution report. Use
+distinct input and output paths. For example, an XML transformation declares
+the template and configuration as inputs and the generated XML as its output.
+The tool can parse the XML during execution without reading it in the formatter.
+
+Both backends run C#, VB (including satellites) and runtime library trimming
+directly through `dotnet`, with unquoted argument values and a content-addressed
+UTF-8 `@response` file under `<graph>.actions/`. Neither the formatter assembly
+nor a task invocation manifest is an implicit tool input. The compiler emits
+generated sources as an archive; separate tree utilities index and materialize
+it without loading any task.
+
+Hosted tools receive `@<digest>.json` invocation manifests; `.rsp` is reserved
+for CLI response files. Direct tools write their own outputs. BuildXL monitors
+accesses and manages failed outputs. Plain Ninja does not stage or roll back
+direct tool writes. On Linux, `--enforce-reads` restricts reads to declared inputs, the execution image
+and fresh output files. The launcher grants read/write opens on those exact
+files without exposing previous contents or siblings and restores prior outputs
+if the process fails or leaves an output unproduced.
+
+Unmigrated file tasks still use the action host. No worker process is required.
+
 ## Action-host staged file access
 
-The action host stages every admitted action by default using `FileStagingContext`.
+The action host stages its task invocations by default using `FileStagingContext`.
 Tasks retain their logical
 parameters, item identities, metadata and `TaskEnvironment.GetAbsolutePath`
 results. At actual file-access boundaries, task implementations use
@@ -251,15 +453,7 @@ Ninja publication replaces each output through a sibling temporary file;
 BuildXL, which removes declared outputs before running an action, passes
 `--direct-publication` so the host writes declared outputs in place.
 
-Compiler tools reuse this host context rather than nesting another sandbox.
-On the supported Linux execution platform, formatters emit typed argument
-bindings. Structural directory
-operands use `TaskEnvironment.GetExecutionDirectory`; this does not stage a
-directory tree or authorize member discovery. The host finalizes compiler
-archive/dyndep outputs inside staging before publishing any declared file.
-Generated-source materialization remains separately ownership checked.
-
-**The full staged successful-content-read audit passes.** A fresh cold
+**Historical staged-host audit (before direct tool planning).** A fresh cold
 managed-libraries build completes all 5,321 execution steps at eight jobs across
 24 task types, including 500 compilers without compiler staging opt-in. The
 complete trace has zero undeclared successful content reads, unresolved events,
@@ -280,7 +474,7 @@ enforcement.
 The Linux app build also compiles `toolset/read-sandbox/genbuild-landlock`
 using `GenBuildCCompiler` (default `cc`). The experimental
 `genbuild build <project> --backend ninja --enforce-reads` option wraps every
-managed/native task command with this launcher. It applies only to Ninja graphs:
+task and direct tool command with this launcher. It applies only to Ninja graphs:
 BuildXL already reports undeclared reads and blocks undeclared writes, and it
 would block the launcher's staging writes. The launcher requires explicit global construction inputs
 `MSBuildActionSandboxReadFiles`, `MSBuildActionSandboxExecutableFiles` and,
@@ -318,7 +512,7 @@ accepted; no other generic procfs files or directory grants are accepted.
 These two global resources remain exact policy grants, not timestamped Ninja
 file inputs: procfs timestamps reflect inode lifetime rather than content changes.
 
-Validation passes 29 native launcher/broker and 88 host/graph/Utilities cases,
+Before direct tool planning, validation passed 29 native launcher/broker and 88 host/graph/Utilities cases,
 plus nine actual action pilots covering native/managed parity, constructor and
 child read denials, brokered managed children and timeout cleanup. A fresh
 managed-libraries graph preserves all 5,320 invocation payloads when enforcement
@@ -717,7 +911,7 @@ evaluation, including .NET Framework metadata probes.
 An isolated hardened metadata probe of runtime's actual reference project
 successfully returns `net11.0`, `net10.0`, `netstandard2.0`, and `net462` without
 producing DLLs.
-Nonempty-footprint tasks are now opaque during construction: the graph captures
+Legacy and hosted file tasks are opaque during construction: the graph captures
 their authored registration, expanded scalar/item arguments, and declared paths
 without loading their assemblies. The executor audits and binds after producers
 run. A generated-task regression captures an absent DLL, gives it a producer
@@ -776,7 +970,7 @@ and SDK default, verifying byte-identical ordinary and independent compilation,
 including deferred RESX producers. Unsupported serialization modes and non-string
 payloads remain rejected.
 Arcade's `InternalsVisibleTo` generation reuses `WriteCodeFragment` with an
-explicit output and no file inputs in hardened mode. Compile and clean items
+explicit output and only CodeDOM as a tool dependency. Compile and clean items
 are published from that known path, including F#'s `CompileBefore` ordering.
 Ordinary task invocation and friend-assembly key policy are unchanged.
 ILLink's package-runtime-config rewrite now uses Arcade's `RegexReplaceFile`
@@ -915,7 +1109,7 @@ The profile excludes CoreLib compilation, and repeated Ninja has no work.
 C# compiler retains the configured logical generated-source paths, including
 analyzer-config matching, `CallerFilePath` and embedded PDB documents, while
 persisting a deterministic ZIP instead of writing the tree during compilation.
-After successful compilation, the action host writes Ninja dyndep metadata and a
+After successful compilation, `--write-dyndep` indexes the archive and a
 separate materializer publishes the tree and its ownership receipt. Missing files
 are recovered from the archive without recompilation; changed hints prune only
 previously owned files, and zero generated sources publish a real empty directory.
@@ -1060,7 +1254,7 @@ a version. Hardened SDK builds select a separate filename-only
 assemblies. Ordinary builds retain `CheckForUnsupportedWinMDReferences` and
 its refined diagnostics.
 Hardened editorconfig generation uses a zero-I/O `FormatAnalyzerConfig` task
-and an overwrite-only `WriteAnalyzerConfig` action. It preserves the ordinary
+and a hosted `WriteText` action. It preserves the ordinary
 serializer's bytes without reading a previous output; filesystem timestamp
 metadata is rejected. Ordinary builds keep their existing comparison behavior.
 Explicit fail-fast `ContinueOnError` values are supported. Continuing after
@@ -1074,13 +1268,13 @@ from target composition.
 `MapSourceRoots` and the packaged GitHub, GitLab, Azure Repos, and Bitbucket URL
 tasks derive mappings during construction from prepared metadata and project
 context. They do not discover repositories or require source directories.
-SourceLink generation composes zero-I/O `FormatSourceLink` with overwrite-only
-`WriteSourceLink`, sharing the ordinary JSON serializer without comparing old
+SourceLink generation composes zero-I/O `FormatSourceLink` with the same
+`WriteText` tool, sharing the ordinary JSON serializer without comparing old
 output. Empty hardened mappings clear the compiler's SourceLink argument and
 emit no file action; stale JSON remains unreferenced rather than being deleted.
 Ordinary builds retain their comparison and deletion behavior.
 Hardened C#/VB compilation composes zero-I/O `FormatCsc`/`FormatVbc` with
-`CompileManaged`, leaving ordinary `Csc`/`Vbc` unchanged. Build imports the
+`DeclaredExec`, leaving ordinary `Csc`/`Vbc` unchanged. Build imports the
 packaged `CompilerInputs.props` tool catalog and selects analyzer companions from
 acquired package/framework inventories and explicit `AnalyzerDependency` items.
 No per-project compiler manifest or tool-directory discovery is needed.
@@ -1097,8 +1291,11 @@ documentation inputs and compiler-owned generated-source trees are supported.
 User response files, arbitrary directory outputs/inputs, native PDBs, rulesets,
 SARIF output, app-config and machine-key-container
 modes remain explicitly unsupported.
-Hardened SDK Build uses `WriteDepsFile` to write the dependency manifest from
-explicit resolved metadata, assets JSON and declared runtime binaries. Generated
+Genbuild runs [WriteDepsFile](sdk-tools/WriteDepsFile.cs) through ToolHost,
+not MSBuild. [GenBuild.SdkTools.props](sdk-tools/GenBuild.SdkTools.props)
+lists the toolset DLLs used both to compile the writer and as declared inputs
+to this action. The writer consumes resolved metadata, assets JSON, the runtime
+graph for self-contained builds and declared runtime binaries. Generated
 binary versions are read after their producers execute, not captured during
 Restore. The writer shares the ordinary dependency model/serializer, without
 build-engine or timestamp caches, filesystem fallbacks, ambient reference roots

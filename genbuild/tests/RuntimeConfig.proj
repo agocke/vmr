@@ -28,7 +28,6 @@
     <_AssetsText>{"version":3,"targets":{"net11.0":{},"net11.0/linux-x64":{}},"libraries":{},"projectFileDependencyGroups":{"net11.0":[]},"packageFolders":{"$(MSBuildProjectDirectory)/machine-specific-cache/":{}},"project":{"version":"1.0.0","restore":{"projectUniqueName":"$(MSBuildProjectFullPath)","projectName":"RuntimeApp","projectPath":"$(MSBuildProjectFullPath)","projectStyle":"PackageReference"},"frameworks":{"net11.0":{"targetAlias":"net11.0"}}}}</_AssetsText>
   </PropertyGroup>
   <UsingTask TaskName="GenerateRuntimeConfigurationFiles" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
-  <UsingTask TaskName="WriteRuntimeConfig" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
   <Import Project="RuntimeConfig.targets" />
   <Import Project="$(ArcadeBuildTasksProps)" Condition="'$(TestPackageConfig)' == 'true'" />
   <Import Project="RuntimePackageConfig.targets" Condition="'$(TestPackageConfig)' == 'true'" />

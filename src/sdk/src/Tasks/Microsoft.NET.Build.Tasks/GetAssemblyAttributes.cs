@@ -4,13 +4,16 @@
 #nullable disable
 
 using System.Diagnostics;
+#if !GENBUILD
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
+#endif
 
 namespace Microsoft.NET.Build.Tasks
 {
+#if !GENBUILD
     [MSBuildMultiThreadableTask]
-    public class GetAssemblyAttributes : TaskBase, IMultiThreadableTask
+    public partial class GetAssemblyAttributes : TaskBase, IMultiThreadableTask
     {
         public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
 
@@ -22,11 +25,30 @@ namespace Microsoft.NET.Build.Tasks
 
         protected override void ExecuteCore()
         {
-            AbsolutePath templatePath = TaskEnvironment.GetInputPath(PathToTemplateFile);
+            AssemblyAttributes = ReadTemplate(TaskEnvironment.GetInputPath(PathToTemplateFile))
+                .Select(kv =>
+                {
+                    var item = new TaskItem(kv.Key);
+                    item.SetMetadata("_Parameter1", kv.Value);
+                    return item;
+                })
+                .ToArray();
+        }
+    }
+#endif
+
+    public partial class GetAssemblyAttributes
+    {
+        /// <summary>
+        /// The assembly attributes, in a fixed order, that carry the nonempty version information of
+        /// <paramref name="templatePath"/>, each with its value.
+        /// </summary>
+        internal static IEnumerable<KeyValuePair<string, string>> ReadTemplate(string templatePath)
+        {
             var fileVersionInfo = FileVersionInfo.GetVersionInfo(templatePath);
             Version assemblyVersion = FileUtilities.TryGetAssemblyVersion(templatePath);
 
-            AssemblyAttributes = FormatToAttributes(AssemblyAttributesNameByFieldInFileVersionInfo: new Dictionary<string, string>
+            return new Dictionary<string, string>
             {
                 ["System.Reflection.AssemblyCompanyAttribute"] = fileVersionInfo.CompanyName,
                 ["System.Reflection.AssemblyCopyrightAttribute"] = fileVersionInfo.LegalCopyright,
@@ -36,25 +58,8 @@ namespace Microsoft.NET.Build.Tasks
                 ["System.Reflection.AssemblyProductAttribute"] = fileVersionInfo.ProductName,
                 ["System.Reflection.AssemblyTitleAttribute"] = fileVersionInfo.FileDescription,
                 ["System.Reflection.AssemblyVersionAttribute"] = assemblyVersion != null ? assemblyVersion.ToString() : string.Empty
-            });
-        }
-
-        private ITaskItem[] FormatToAttributes(IDictionary<string, string> AssemblyAttributesNameByFieldInFileVersionInfo)
-        {
-            if (AssemblyAttributesNameByFieldInFileVersionInfo == null)
-            {
-                AssemblyAttributesNameByFieldInFileVersionInfo = new Dictionary<string, string>();
             }
-
-            return AssemblyAttributesNameByFieldInFileVersionInfo
-                .Where(kv => !string.IsNullOrEmpty(kv.Value))
-                .Select(kv =>
-                {
-                    var item = new TaskItem(kv.Key);
-                    item.SetMetadata("_Parameter1", kv.Value);
-                    return item;
-                })
-                .ToArray();
+            .Where(kv => !string.IsNullOrEmpty(kv.Value));
         }
     }
 }

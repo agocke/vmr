@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Hosted tools for Arcade's genbuild actions. Each owner's task source keeps its
+       ITask surface under #if !GENBUILD; this assembly compiles the shared core with a
+       GenBuild.ITool part, so the tools replace the package tasks in genbuild graphs. -->
+  <PropertyGroup>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <DefineConstants>$(DefineConstants);GENBUILD</DefineConstants>
+    <!-- Owner sources predate nullable annotations; the tool parts opt in per file. -->
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <_Arcade>$(MSBuildThisFileDirectory)../../src/arcade/src/</_Arcade>
+    <_ArcadeSdk>$(_Arcade)Microsoft.DotNet.Arcade.Sdk/src/</_ArcadeSdk>
+    <_Templating>$(_Arcade)Microsoft.DotNet.Build.Tasks.Templating/src/</_Templating>
+    <_Xliff>$(_Arcade)Microsoft.DotNet.XliffTasks/</_Xliff>
+    <_GenFacades>$(_Arcade)Microsoft.DotNet.GenFacades/</_GenFacades>
+    <_Compiler>$([MSBuild]::NormalizeDirectory('$(GenBuildRoslynArtifactsDirectory)', 'bin', 'csc', '$(Configuration)', 'net10.0'))</_Compiler>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../tool-host/GenBuild.ToolHost.csproj" Private="false" />
+    <!-- Bound at run time to the declared Roslyn inputs named by RoslynAssembliesPath. -->
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(_Compiler)Microsoft.CodeAnalysis.dll" Private="false" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(_Compiler)Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
+
+    <Compile Include="$(_ArcadeSdk)ReplaceTextFile.cs;$(_ArcadeSdk)RegexReplaceFile.cs;$(_ArcadeSdk)GenerateResxSource.cs" />
+    <Compile Include="$(_Templating)GenerateFileFromTemplate.cs;$(_Templating)MSBuildListSplitter.cs" />
+    <Compile Include="$(_Xliff)Model/*.cs;$(_Xliff)EnumerableExtensions.cs;$(_Xliff)ExponentialRetry.cs;$(_Xliff)Release.cs;$(_Xliff)StringExtensions.cs;$(_Xliff)Validation.cs" />
+    <Compile Include="$(_Xliff)Tasks/BuildErrorException.cs;$(_Xliff)Tasks/MetadataKey.cs;$(_Xliff)Tasks/TaskItemExtensions.cs" />
+    <Compile Include="$(_Xliff)Tasks/XlfTask.cs;$(_Xliff)Tasks/TranslateSource.cs;$(_Xliff)Tasks/ValidateXlf.cs" />
+    <EmbeddedResource Include="$(_Xliff)Model/*.xsd" LogicalName="XliffTasks.Model.%(Filename)%(Extension)" />
+    <Compile Include="$(_GenFacades)GeneratorEnvironment.cs;$(_GenFacades)GenPartialFacadeSourceGenerator.cs;$(_GenFacades)SourceGenerator.cs;$(_GenFacades)TypeParser.cs" />
+    <Compile Include="$(_GenFacades)RoslynBuildTask.cs;$(_GenFacades)ClearAssemblyReferenceVersions.cs;$(_GenFacades)NotSupportedAssemblyGenerator.cs" />
+  </ItemGroup>
+</Project>

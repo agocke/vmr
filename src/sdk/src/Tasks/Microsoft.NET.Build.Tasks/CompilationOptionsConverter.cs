@@ -3,14 +3,13 @@
 
 #nullable disable
 
-using Microsoft.Build.Framework;
 using Microsoft.Extensions.DependencyModel;
 
 namespace Microsoft.NET.Build.Tasks
 {
     internal static class CompilationOptionsConverter
     {
-        public static CompilationOptions ConvertFrom(ITaskItem compilerOptionsItem)
+        public static CompilationOptions ConvertFrom(DepsItem compilerOptionsItem)
         {
             if (compilerOptionsItem == null)
             {

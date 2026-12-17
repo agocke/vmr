@@ -9,6 +9,7 @@ using System.Linq;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
 using Microsoft.CodeAnalysis.CommandLine;
+using Roslyn.Utilities;
 
 namespace Microsoft.CodeAnalysis.BuildTasks;
 
@@ -268,6 +269,60 @@ internal sealed class CompilerInvocation(ManagedCompiler compiler, ITaskItem[] s
         Inputs = inputs.ToArray();
         Outputs = outputs.ToArray();
         return true;
+    }
+
+    /// <summary>
+    /// Formats the response file for a direct compiler process: the prepared arguments, then the determinism,
+    /// path-map and generated-tree switches that the declared footprint depends on.
+    /// </summary>
+    public string? FormatResponseFileCommands(string compilerArguments)
+    {
+        var separator = Path.DirectorySeparatorChar;
+        var comparison = separator == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var projectDirectory = compiler.TaskEnvironment.ProjectDirectory.Value.TrimEnd(separator, Path.AltDirectorySeparatorChar) + separator;
+        var arguments = CommandLineUtilities.SplitCommandLineIntoArguments(compilerArguments, removeHashComments: true).ToArray();
+        var generatedDirectories = arguments
+            .Where(argument => argument.StartsWith("/generatedfilesout:", StringComparison.OrdinalIgnoreCase) ||
+                argument.StartsWith("-generatedfilesout:", StringComparison.OrdinalIgnoreCase))
+            .Select(argument => argument.Substring(argument.IndexOf(':') + 1))
+            .ToArray();
+
+        // Split arguments keep their quotes, so compare with the tree root formatted the same way.
+        var generatedDirectory = new CommandLineBuilder();
+        if (OutputTrees.Length == 1)
+        {
+            generatedDirectory.AppendSwitchIfNotNull("/generatedfilesout:", OutputTrees[0].ItemSpec);
+        }
+
+        if (OutputTrees.Length > 1 || generatedDirectories.Length != OutputTrees.Length ||
+            generatedDirectories.Any(directory => !string.Equals(directory,
+                generatedDirectory.ToString().Substring("/generatedfilesout:".Length), comparison)) ||
+            arguments.Any(argument => argument.StartsWith("/generatedfilesarchive", StringComparison.OrdinalIgnoreCase) ||
+                argument.StartsWith("-generatedfilesarchive", StringComparison.OrdinalIgnoreCase) ||
+                argument.TrimStart('"').StartsWith("@", StringComparison.Ordinal)) ||
+            PathMappings.Length == 0 ||
+            !PathMappings.Any(root => projectDirectory.StartsWith(root.ItemSpec, comparison)) ||
+            PathMappings.Any(root => !Path.IsPathRooted(root.ItemSpec) ||
+                !root.ItemSpec.EndsWith(separator.ToString(), StringComparison.Ordinal) ||
+                !root.GetMetadata("MappedPath").StartsWith("/_", StringComparison.Ordinal) ||
+                !root.GetMetadata("MappedPath").EndsWith("/", StringComparison.Ordinal)))
+        {
+            compiler.Log.LogErrorFromResources("FormatCsc.UnsupportedParameter", "CompilerArguments (response files, generated-file archives or unmapped paths)");
+            return null;
+        }
+
+        var commandLine = new CommandLineBuilder();
+        commandLine.AppendSwitch("/deterministic+");
+        commandLine.AppendSwitchIfNotNull("/pathmap:", string.Join(",", PathMappings.Select(root =>
+            EscapeMap(compiler.TaskEnvironment.GetAbsolutePath(root.ItemSpec).Value.TrimEnd(separator) + separator) +
+            "=" + EscapeMap(root.GetMetadata("MappedPath")))));
+        if (OutputTrees.Length == 1)
+        {
+            commandLine.AppendSwitchIfNotNull("/generatedfilesarchive:",
+                compiler.TaskEnvironment.GetAbsolutePath(OutputTrees[0].GetMetadata("ArchiveFile")).Value);
+        }
+
+        return compilerArguments + "\n" + commandLine;
     }
 
     private static string EscapeMap(string path) => path.Replace(",", ",,").Replace("=", "==");

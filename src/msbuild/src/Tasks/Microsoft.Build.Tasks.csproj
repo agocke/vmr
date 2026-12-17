@@ -163,6 +163,7 @@
     <Compile Include="AssignTargetPath.cs" />
     <Compile Include="BootstrapperUtil\*.cs" />
     <Compile Include="CallTarget.cs" />
+    <Compile Include="CodeFragmentGenerator.cs" />
     <Compile Include="CombinePath.cs" />
     <Compile Include="CompileResources.cs" />
     <Compile Include="ValidateHardenedAssemblySearchPaths.cs" />
@@ -177,6 +178,8 @@
     <Compile Include="DownloadFile.cs" />
     <Compile Include="FileIO\GetFileHash.cs" />
     <Compile Include="FileIO\CopyFiles.cs" />
+    <Compile Include="FileIO\DeclaredFileOperations.cs" />
+    <Compile Include="DeclaredXslTransform.cs" />
     <Compile Include="FileIO\HashEncoding.cs" />
     <Compile Include="FileIO\ReconcileCleanFileWrites.cs" />
     <Compile Include="FileIO\VerifyFileHash.cs" />

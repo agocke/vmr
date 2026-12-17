@@ -1,18 +1,24 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+#if !GENBUILD
+global using ApiCompatItem = Microsoft.Build.Framework.ITaskItem;
+#endif
+
+#if !GENBUILD
 using Microsoft.Build.Framework;
-using Microsoft.DotNet.ApiCompatibility.Logging;
 using Microsoft.NET.Build.Tasks;
+#endif
 
 namespace Microsoft.DotNet.ApiCompat.Task
 {
+#if !GENBUILD
     /// <summary>
     /// ApiCompat's ValidateAssemblies MSBuild frontend.
     /// </summary>
     [MSBuildDeclaredIOTask(SandboxVersion = 1)]
     [MSBuildMultiThreadableTask]
-    public class ValidateAssembliesTask : TaskBase, IMultiThreadableTask
+    public partial class ValidateAssembliesTask : TaskBase, IMultiThreadableTask
     {
         // Important: Keep properties exposed in sync with the CLI frontend.
 
@@ -127,7 +133,7 @@ namespace Microsoft.DotNet.ApiCompat.Task
 
         public override bool Execute()
         {
-            ValidateDeclarations();
+            ValidateDeclarations(TaskEnvironment.IsSandboxed);
             RoslynResolver roslynResolver = RoslynResolver.Register(TaskEnvironment.GetExecutionDirectory(RoslynAssembliesPath!).Value);
             try
             {
@@ -141,40 +147,71 @@ namespace Microsoft.DotNet.ApiCompat.Task
 
         protected override void ExecuteCore()
         {
+            ValidateAssemblies.Run(suppressionEngine => new SuppressibleMSBuildLog(Log, suppressionEngine, NoWarn), CreateOptions());
+            WriteSemaphore(Log.HasLoggedErrors);
+        }
+
+        private partial string FullPath(string path) => Path.TrimEndingDirectorySeparator(TaskEnvironment.GetAbsolutePath(path).Value);
+
+        private partial string InputPath(string path) => TaskEnvironment.GetInputPath(path).Value;
+
+        private partial string OutputPath(string path) => TaskEnvironment.GetOutputPath(path).Value;
+
+        private partial string ExecutionDirectory(string path) => TaskEnvironment.GetExecutionDirectory(path).Value;
+    }
+#endif
+
+    public partial class ValidateAssembliesTask
+    {
+        /// <summary>The canonical absolute path that names <paramref name="path"/>.</summary>
+        private partial string FullPath(string path);
+
+        /// <summary>The location from which to read the declared input <paramref name="path"/>.</summary>
+        private partial string InputPath(string path);
+
+        /// <summary>The location to which to write the declared output <paramref name="path"/>.</summary>
+        private partial string OutputPath(string path);
+
+        /// <summary>The location of the prepared reference directory <paramref name="path"/>.</summary>
+        private partial string ExecutionDirectory(string path);
+
+        private ValidateAssembliesOptions CreateOptions()
+        {
             if (LeftAssemblies is null) throw new ArgumentNullException(nameof(LeftAssemblies));
             if (RightAssemblies is null) throw new ArgumentNullException(nameof(RightAssemblies));
 
             HashSet<string> referenceDirectories = new(
                 DeclaredReferenceDirectories.Select(item => FullPath(item.ItemSpec)),
                 ApiCompatInputPaths.Comparer);
-            SuppressibleMSBuildLog logFactory(ISuppressionEngine suppressionEngine) => new(Log, suppressionEngine, NoWarn);
-            ValidateAssemblies.Run(logFactory,
-                new ValidateAssembliesOptions(MapInputs(LeftAssemblies!), MapInputs(RightAssemblies!))
-                {
-                    GenerateSuppressionFile = GenerateSuppressionFile,
-                    PreserveUnnecessarySuppressions = PreserveUnnecessarySuppressions,
-                    PermitUnnecessarySuppressions = PermitUnnecessarySuppressions,
-                    SuppressionFiles = SuppressionFiles is null ? null : MapInputs(SuppressionFiles),
-                    SuppressionOutputFile = SuppressionOutputFile is null ? null : TaskEnvironment.GetOutputPath(SuppressionOutputFile).Value,
-                    NoWarn = NoWarn,
-                    RespectInternals = RespectInternals,
-                    EnableRuleAttributesMustMatch = EnableRuleAttributesMustMatch,
-                    ExcludeAttributesFiles = ExcludeAttributesFiles is null ? null : MapInputs(ExcludeAttributesFiles),
-                    EnableRuleCannotChangeParameterName = EnableRuleCannotChangeParameterName,
-                    EnableStrictMode = EnableStrictMode,
-                    LeftAssembliesReferences = MapAssembliesReferences(LeftAssembliesReferences, referenceDirectories),
-                    RightAssembliesReferences = MapAssembliesReferences(RightAssembliesReferences, referenceDirectories),
-                    ReferenceFilePaths = DeclaredInputs is null ? null : new HashSet<string>(
-                        DeclaredInputs.Select(item => TaskEnvironment.GetInputPath(item.ItemSpec).Value), ApiCompatInputPaths.Comparer),
-                    CreateWorkItemPerAssembly = CreateWorkItemPerAssembly,
-                    LeftAssembliesTransformationPatterns = ParseTransformationPattern(LeftAssembliesTransformationPattern),
-                    RightAssembliesTransformationPatterns = ParseTransformationPattern(RightAssembliesTransformationPattern),
-                });
+            return new ValidateAssembliesOptions(MapInputs(LeftAssemblies!), MapInputs(RightAssemblies!))
+            {
+                GenerateSuppressionFile = GenerateSuppressionFile,
+                PreserveUnnecessarySuppressions = PreserveUnnecessarySuppressions,
+                PermitUnnecessarySuppressions = PermitUnnecessarySuppressions,
+                SuppressionFiles = SuppressionFiles is null ? null : MapInputs(SuppressionFiles),
+                SuppressionOutputFile = SuppressionOutputFile is null ? null : OutputPath(SuppressionOutputFile),
+                NoWarn = NoWarn,
+                RespectInternals = RespectInternals,
+                EnableRuleAttributesMustMatch = EnableRuleAttributesMustMatch,
+                ExcludeAttributesFiles = ExcludeAttributesFiles is null ? null : MapInputs(ExcludeAttributesFiles),
+                EnableRuleCannotChangeParameterName = EnableRuleCannotChangeParameterName,
+                EnableStrictMode = EnableStrictMode,
+                LeftAssembliesReferences = MapAssembliesReferences(LeftAssembliesReferences, referenceDirectories),
+                RightAssembliesReferences = MapAssembliesReferences(RightAssembliesReferences, referenceDirectories),
+                ReferenceFilePaths = DeclaredInputs is null ? null : new HashSet<string>(
+                    DeclaredInputs.Select(item => InputPath(item.ItemSpec)), ApiCompatInputPaths.Comparer),
+                CreateWorkItemPerAssembly = CreateWorkItemPerAssembly,
+                LeftAssembliesTransformationPatterns = ParseTransformationPattern(LeftAssembliesTransformationPattern),
+                RightAssembliesTransformationPatterns = ParseTransformationPattern(RightAssembliesTransformationPattern),
+            };
+        }
 
+        private void WriteSemaphore(bool hasLoggedErrors)
+        {
             if (SemaphoreFile is not null)
             {
-                string semaphoreFile = TaskEnvironment.GetOutputPath(SemaphoreFile).Value;
-                if (Log.HasLoggedErrors)
+                string semaphoreFile = OutputPath(SemaphoreFile);
+                if (hasLoggedErrors)
                 {
                     // To force incremental builds to show failures again, delete the passed in semaphore file.
                     if (DeclaredInputs is null && File.Exists(semaphoreFile))
@@ -190,15 +227,15 @@ namespace Microsoft.DotNet.ApiCompat.Task
             }
         }
 
-        private void ValidateDeclarations()
+        private void ValidateDeclarations(bool sandboxed)
         {
-            if (TaskEnvironment.IsSandboxed && (DeclaredInputs is null || DeclaredOutputs is null))
+            if (sandboxed && (DeclaredInputs is null || DeclaredOutputs is null))
                 throw ApiCompatInputPaths.Invalid(SemaphoreFile ?? nameof(DeclaredInputs));
 
             if (DeclaredInputs is null && DeclaredOutputs is null)
                 return;
 
-            if (DeclaredInputs is null || DeclaredOutputs is not [ITaskItem output] ||
+            if (DeclaredInputs is null || DeclaredOutputs is not [var output] ||
                 string.IsNullOrWhiteSpace(SemaphoreFile) || GenerateSuppressionFile ||
                 !ApiCompatInputPaths.Comparer.Equals(FullPath(output.ItemSpec), FullPath(SemaphoreFile)))
             {
@@ -228,10 +265,8 @@ namespace Microsoft.DotNet.ApiCompat.Task
             }
         }
 
-        private string FullPath(string path) => Path.TrimEndingDirectorySeparator(TaskEnvironment.GetAbsolutePath(path).Value);
-
         private string[] MapInputs(string[] paths) =>
-            paths.Select(path => TaskEnvironment.GetInputPath(path).Value).ToArray();
+            paths.Select(InputPath).ToArray();
 
         private string[][]? MapAssembliesReferences(string[]? groups, HashSet<string> referenceDirectories)
         {
@@ -248,8 +283,8 @@ namespace Microsoft.DotNet.ApiCompat.Task
                         continue;
 
                     paths[j] = referenceDirectories.Contains(FullPath(paths[j]))
-                        ? TaskEnvironment.GetExecutionDirectory(paths[j]).Value
-                        : TaskEnvironment.GetInputPath(paths[j]).Value;
+                        ? ExecutionDirectory(paths[j])
+                        : InputPath(paths[j]);
                 }
                 result[i] = paths;
             }
@@ -257,7 +292,7 @@ namespace Microsoft.DotNet.ApiCompat.Task
             return result;
         }
 
-        private static (string CaptureGroupPattern, string ReplacementString)[]? ParseTransformationPattern(ITaskItem[]? transformationPatterns)
+        private static (string CaptureGroupPattern, string ReplacementString)[]? ParseTransformationPattern(ApiCompatItem[]? transformationPatterns)
         {
             const string ReplacementStringMetadataName = "ReplacementString";
 

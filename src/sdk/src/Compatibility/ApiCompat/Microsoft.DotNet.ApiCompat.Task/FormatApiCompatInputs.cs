@@ -151,21 +151,3 @@ public sealed class FormatApiCompatInputs : MSBuildTask, IMultiThreadableTask
 
     private string Canonical(string path) => ApiCompatInputPaths.Canonical(path, TaskEnvironment);
 }
-
-internal static class ApiCompatInputPaths
-{
-    internal static StringComparer Comparer => Path.DirectorySeparatorChar == '\\'
-        ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-
-    internal static string Canonical(string path, TaskEnvironment environment)
-    {
-        if (string.IsNullOrWhiteSpace(path) || path.IndexOfAny(['*', '?']) >= 0)
-        {
-            throw Invalid(path);
-        }
-        return Path.TrimEndingDirectorySeparator(environment.GetAbsolutePath(path).Value);
-    }
-
-    internal static ArgumentException Invalid(string value)
-        => new(string.Format(Resources.InvalidDeclaredInputs, value));
-}

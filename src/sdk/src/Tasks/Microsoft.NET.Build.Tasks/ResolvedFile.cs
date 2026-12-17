@@ -3,7 +3,6 @@
 
 #nullable disable
 
-using Microsoft.Build.Framework;
 using NuGet.Packaging.Core;
 
 namespace Microsoft.NET.Build.Tasks
@@ -55,7 +54,7 @@ namespace Microsoft.NET.Build.Tasks
             PathInPackage = pathInPackage;
         }
 
-        public ResolvedFile(ITaskItem item, bool isRuntimeTarget)
+        public ResolvedFile(DepsItem item, bool isRuntimeTarget)
         {
             SourcePath = item.ItemSpec;
             DestinationSubDirectory = item.GetMetadata(MetadataKeys.DestinationSubDirectory);

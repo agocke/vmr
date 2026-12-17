@@ -6,13 +6,16 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Xml;
+#if !GENBUILD
 using Microsoft.Build.Framework; // ITaskItem
 using Microsoft.Build.Utilities; // Task
+#endif
 
 namespace ILLink.Tasks
 {
+#if !GENBUILD
     [MSBuildDeclaredIOTask(SandboxVersion = 1)]
-    public class CreateRuntimeRootILLinkDescriptorFile : Task, IMultiThreadableTask
+    public partial class CreateRuntimeRootILLinkDescriptorFile : Task, IMultiThreadableTask
     {
         public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
 
@@ -57,6 +60,19 @@ namespace ILLink.Tasks
         public ITaskItem[] DeclaredInputs { get; set; }
 
         public ITaskItem[] DeclaredOutputs { get; set; }
+
+        public override bool Execute()
+            => Generate(
+                path => TaskEnvironment.IsSandboxed ? TaskEnvironment.GetInputPath(path).Value : path,
+                path => TaskEnvironment.IsSandboxed ? TaskEnvironment.GetOutputPath(path).Value : path);
+
+        private partial void LogError(string message) => Log.LogError(message);
+    }
+#endif
+
+    public partial class CreateRuntimeRootILLinkDescriptorFile
+    {
+        private partial void LogError(string message);
 
         sealed class ClassMembers
         {
@@ -104,42 +120,44 @@ namespace ILLink.Tasks
         readonly Dictionary<FeatureSwitchMembers, Dictionary<string, ClassMembers>> featureSwitchMembers = new();
         readonly HashSet<string> defineConstants = new HashSet<string>(StringComparer.Ordinal);
 
-        public override bool Execute()
+        /// <param name="inputPath">Maps a path parameter to the location from which to read it.</param>
+        /// <param name="outputPath">Maps a path parameter to the location to which to write it.</param>
+        private bool Generate(Func<string, string> inputPath, Func<string, string> outputPath)
         {
-            var namespaceFilePath = GetInputPath(NamespaceFilePath);
+            var namespaceFilePath = inputPath(NamespaceFilePath.ItemSpec);
             if (!File.Exists(namespaceFilePath))
             {
-                Log.LogError($"File '{namespaceFilePath}' doesn't exist.");
+                LogError($"File '{namespaceFilePath}' doesn't exist.");
                 return false;
             }
 
-            var mscorlibFilePath = GetInputPath(MscorlibFilePath);
+            var mscorlibFilePath = inputPath(MscorlibFilePath.ItemSpec);
             if (!File.Exists(mscorlibFilePath))
             {
-                Log.LogError($"File '{mscorlibFilePath}' doesn't exist.");
+                LogError($"File '{mscorlibFilePath}' doesn't exist.");
                 return false;
             }
 
-            var cortypeFilePath = GetInputPath(CortypeFilePath);
+            var cortypeFilePath = inputPath(CortypeFilePath.ItemSpec);
             if (!File.Exists(cortypeFilePath))
             {
-                Log.LogError($"File '{cortypeFilePath}' doesn't exist.");
+                LogError($"File '{cortypeFilePath}' doesn't exist.");
                 return false;
             }
 
-            var rexcepFilePath = GetInputPath(RexcepFilePath);
+            var rexcepFilePath = inputPath(RexcepFilePath.ItemSpec);
             if (!File.Exists(rexcepFilePath))
             {
-                Log.LogError($"File '{rexcepFilePath}' doesn't exist.");
+                LogError($"File '{rexcepFilePath}' doesn't exist.");
                 return false;
             }
 
             InitializeDefineConstants();
 
-            var iLLinkTrimXmlFilePath = GetInputPath(ILLinkTrimXmlFilePath);
+            var iLLinkTrimXmlFilePath = inputPath(ILLinkTrimXmlFilePath.ItemSpec);
             if (!File.Exists(iLLinkTrimXmlFilePath))
             {
-                Log.LogError($"File '{iLLinkTrimXmlFilePath}' doesn't exist.");
+                LogError($"File '{iLLinkTrimXmlFilePath}' doesn't exist.");
                 return false;
             }
 
@@ -151,18 +169,10 @@ namespace ILLink.Tasks
 
             ProcessExceptionTypes(rexcepFilePath);
 
-            string outputPath = TaskEnvironment.IsSandboxed
-                ? TaskEnvironment.GetOutputPath(RuntimeRootDescriptorFilePath.ItemSpec).Value
-                : RuntimeRootDescriptorFilePath.ItemSpec;
-            OutputXml(iLLinkTrimXmlFilePath, outputPath);
+            OutputXml(iLLinkTrimXmlFilePath, outputPath(RuntimeRootDescriptorFilePath.ItemSpec));
 
             return true;
         }
-
-        string GetInputPath(ITaskItem file)
-            => TaskEnvironment.IsSandboxed
-                ? TaskEnvironment.GetInputPath(file.ItemSpec).Value
-                : file.ItemSpec;
 
         void ProcessNamespaces(string namespaceFile)
         {
@@ -200,7 +210,7 @@ namespace ILLink.Tasks
         void ProcessMscorlib(string typeFile)
         {
             string[] types = File.ReadAllLines(typeFile);
-            DefineTracker defineTracker = new DefineTracker(defineConstants, Log, typeFile);
+            DefineTracker defineTracker = new DefineTracker(defineConstants, LogError, typeFile);
             string classId;
             FeatureSwitchMembers? currentFeatureSwitch = null;
 
@@ -214,7 +224,7 @@ namespace ILLink.Tasks
                 {
                     if (currentFeatureSwitch.HasValue)
                     {
-                        Log.LogError($"Could not figure out feature switch status in '{typeFile}' for line {def}.");
+                        LogError($"Could not figure out feature switch status in '{typeFile}' for line {def}.");
                     }
                     else
                     {
@@ -222,7 +232,7 @@ namespace ILLink.Tasks
                         string[] featureSwitchElements = def.Split(separators, StringSplitOptions.RemoveEmptyEntries);
                         if (featureSwitchElements.Length != 4)
                         {
-                            Log.LogError($"BEGIN_ILLINK_FEATURE_SWITCH is not formatted correctly '{typeFile}' for line {def}.");
+                            LogError($"BEGIN_ILLINK_FEATURE_SWITCH is not formatted correctly '{typeFile}' for line {def}.");
                             return;
                         }
                         currentFeatureSwitch = new FeatureSwitchMembers(featureSwitchElements[1], featureSwitchElements[2], featureSwitchElements[3]);
@@ -236,7 +246,7 @@ namespace ILLink.Tasks
                 {
                     if (!currentFeatureSwitch.HasValue)
                     {
-                        Log.LogError($"Could not figure out feature switch status in '{typeFile}' for line {def}.");
+                        LogError($"Could not figure out feature switch status in '{typeFile}' for line {def}.");
                     }
                     else
                     {
@@ -306,7 +316,7 @@ namespace ILLink.Tasks
         public void ProcessCoreTypes(string corTypeFile)
         {
             string[] corTypes = File.ReadAllLines(corTypeFile);
-            DefineTracker defineTracker = new DefineTracker(defineConstants, Log, corTypeFile);
+            DefineTracker defineTracker = new DefineTracker(defineConstants, LogError, corTypeFile);
 
             foreach (string def in corTypes)
             {
@@ -329,7 +339,7 @@ namespace ILLink.Tasks
         public void ProcessExceptionTypes(string excTypeFile)
         {
             string[] excTypes = File.ReadAllLines(excTypeFile);
-            DefineTracker defineTracker = new DefineTracker(defineConstants, Log, excTypeFile);
+            DefineTracker defineTracker = new DefineTracker(defineConstants, LogError, excTypeFile);
 
             foreach (string def in excTypes)
             {
@@ -553,7 +563,7 @@ namespace ILLink.Tasks
 
             if (!namespaceDictionary.ContainsKey(classNamespace))
             {
-                Log.LogError($"Unknown namespace '{classNamespace}'.");
+                LogError($"Unknown namespace '{classNamespace}'.");
             }
 
             // Convert from the System.Reflection/CoreCLR nested type name format to the IL/Cecil format.
@@ -574,15 +584,15 @@ namespace ILLink.Tasks
         sealed class DefineTracker
         {
             readonly HashSet<string> defineConstants;
-            readonly TaskLoggingHelper log;
+            readonly Action<string> logError;
             readonly string filePath;
             readonly Stack<bool?> activeSections = new Stack<bool?>();
             int linenum;
 
-            public DefineTracker(HashSet<string> defineConstants, TaskLoggingHelper log, string filePath)
+            public DefineTracker(HashSet<string> defineConstants, Action<string> logError, string filePath)
             {
                 this.defineConstants = defineConstants;
-                this.log = log;
+                this.logError = logError;
                 this.filePath = filePath;
             }
 
@@ -633,7 +643,7 @@ namespace ILLink.Tasks
                 {
                     if (activeSections.Count == 0)
                     {
-                        log.LogError($"Could not figure out ifdefs in '{filePath}' around line {linenum}.");
+                        logError($"Could not figure out ifdefs in '{filePath}' around line {linenum}.");
                     }
                     else
                     {
@@ -650,7 +660,7 @@ namespace ILLink.Tasks
                 if (line.StartsWith("#endif"))
                 {
                     if (activeSections.Count == 0)
-                        log.LogError($"Could not figure out ifdefs in '{filePath}' around line {linenum}.");
+                        logError($"Could not figure out ifdefs in '{filePath}' around line {linenum}.");
                     else
                         activeSections.Pop();
 

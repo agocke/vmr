@@ -175,7 +175,7 @@ the component pipeline builds its `netstandard2.0` assembly first and ships the
 modern implementation containing `SandboxedToolTask`. Separate compiler-task
 builds can override `GenBuildMSBuildUtilitiesAssembly` explicitly.
 
-For an isolated build, select the component, app, NuGet and native-intermediate
+For an isolated build, select the component, app and NuGet
 roots described in the [app build instructions](../../../../../genbuild/README.md#build).
 Those roots supply assembly inputs, including analyzers and compile-time
 contracts; do not overlay DLLs from another build.
@@ -185,28 +185,18 @@ directory. Pass the generated `@/absolute/app/task-packages.rsp` to both Restore
 and Build instead of manually editing packages or copying an old Arcade SDK.
 The response file contains location-specific absolute bindings.
 
-An optional NativeAOT action host accelerates `CopyFiles` and `WriteLinesToFile`:
-
-```sh
-dotnet msbuild ../../genbuild/genbuild.proj -p:GenBuildNativeTaskHost=true -m:1 -nr:false -bl:{}
-```
-
-Publishing it requires the platform's NativeAOT compiler/linker prerequisites.
-The app and general action host remain framework-dependent; only the specialty
-host includes the NativeAOT runtime. The driver discovers the staged native host
-and supplies `MSBuildNativeActionTaskHost`; pass that property empty to select
-managed-only execution. Direct MSBuild callers can supply its absolute path.
-
-The native executable has a versioned catalog pinned to its binary and the exact
-source-built task, Framework, Utilities, and StringTools assemblies. Construction
-selects it only for supported task types with matching assembly bytes and no
-graph-produced replacement dependencies. Other tasks go directly to the managed
-host, without launching a native dispatcher. Native invocations recheck their
-assembly identities and share invocation decoding, parameter interpretation,
-footprint validation, environment replay, and diagnostics with the managed host.
-Identity drift, invalid declarations, and task failures fail without retrying
-through another host. Both the native executable and its catalog are Ninja inputs.
-Tree materialization and ownership-aware cleaning remain on the managed path.
+The standalone toolset's [GenBuild.tasks](../../../../../genbuild/toolset/GenBuild.tasks)
+registers `CopyFiles`, `WriteLinesToFile`, `WriteText`, `CompileResources` and
+`WriteCodeFragment` as hosted tools for graph builds. All run through
+`GenBuild.ToolHost.dll` using the external runtime and the MSBuild-independent
+`GenBuild.FileTools.dll`. Only fragment generation declares `System.CodeDom.dll`.
+It also hosts the SDK's deps, runtime-config and satellite-source writers, and the
+Arcade, ILLink and ApiCompat tasks whose owners share an MSBuild-free core with
+the toolset's `ArcadeTools`, `RuntimeTools` and `ApiCompatTools` assemblies.
+It also registers `GenBuild.Tasks.DeclaredExec`, which graph construction lowers
+to a direct process without loading `GenBuild.Tasks.dll`.
+The [host contract](hardened-static-graph.md#standalone-task-hosts)
+describes how to add registrations without changing the engine.
 
 From the VMR root, run with an external .NET 11 runtime:
 
@@ -413,7 +403,7 @@ discovery remains unsupported; inactive native-manifest placeholders are not pro
 ### Formatting and generated sources
 
 - [x] Split editorconfig into pure `FormatAnalyzerConfig` and overwrite-only
-  `WriteAnalyzerConfig`, sharing ordinary serialization and rejecting timestamps.
+  `WriteText`, sharing ordinary serialization and rejecting timestamps.
 - [x] Derive `AssemblyVersion` from the supplied NuGet version through zero-I/O
   `GetAssemblyVersion`, preserving overrides and invalid-version diagnostics.
 - [x] Publish framework/assembly attributes as declared file actions with static
@@ -421,7 +411,7 @@ discovery remains unsupported; inactive native-manifest placeholders are not pro
 - [x] Compute source-root mappings and GitHub/GitLab/Azure Repos/Bitbucket URLs
   from prepared metadata, without source-control or source-directory queries.
 - [x] Share SourceLink serialization through pure `FormatSourceLink` and
-  overwrite-only `WriteSourceLink`.
+  the same overwrite-only `WriteText` tool.
 
 Generated text matches ordinary bytes where policy is unchanged. Empty SourceLink
 mappings clear the compiler property and emit no action; stale JSON remains
@@ -430,7 +420,7 @@ provider versions, metadata validation, stale replacement, and independent error
 
 ### Deterministic compiler actions
 
-- [x] Compose pure `FormatCsc` with independent `CompileManaged`, reusing option
+- [x] Compose pure `FormatCsc` with an independent `DeclaredExec` process, reusing option
   formatting without ordinary Csc's server, IDE host, or discovery paths.
 - [x] Compose pure `FormatVbc` with the same executor and shared footprint/path-map
   helper; retain VB options, explicit runtime inputs and VB resource naming.
@@ -540,9 +530,8 @@ symlink staging, not OS confinement or a portable-cache proof.
 - [x] Emit explicit exact-file/execute/directory-listing policies for all task
   actions; preserve content/producer edges and leave trusted materialization
   and cleanup separate.
-- [x] Adopt the launcher's private root in the common managed/native host,
+- [x] Adopt the launcher's private root in the managed action host,
   including temporary files used during startup and task construction.
-- [x] Execute an actual native AOT action with read enforcement.
 - [x] Carry internal broker context independently of captured task environment
   and wrap final common `ToolTask` process launches; defer broker-root cleanup
   to the supervisor. Focused host/graph/Utilities and compatibility checks pass.
@@ -594,7 +583,7 @@ metadata confinement, adversarial boundary or performance comparison is claimed.
   document parity, deterministic archive bytes, no-work rebuilds and failed
   compilation preserving published source bytes/timestamps.
 
-This is the single-tree `CompileManaged` profile, not general directory support,
+This is the single-tree `DeclaredExec` profile, not general directory support,
 construction-time enumeration or generated-item discovery. Publication updates
 individual files atomically, not the whole tree in one transaction. The receipt
 is required to authorize replacement/deletion of existing files. Ninja-created
@@ -604,6 +593,8 @@ empty parent directories are scaffolding, not ownership of arbitrary files.
 
 - [x] Use hardened `WriteDepsFile`, sharing the ordinary dependency model/writer
   without object/timestamp caches, ambient roots, or project-output fallback probes.
+- [x] Run [the hosted SDK writer](../../../../../genbuild/sdk-tools/WriteDepsFile.cs)
+  with explicitly declared model libraries and no MSBuild runtime dependency.
 - [x] Read runtime binary versions after their producers; use managed metadata
   and native PE version resources portably, not OS-specific `FileVersionInfo`.
 - [x] Preserve renamed project outputs, satellites, resolved destinations, and
@@ -1118,9 +1109,9 @@ The existing compiler regression still rejects preserialized mode at constructio
 and linked/typed payloads at execution, before resource output or compilation.
 No worker changes, new snapshot or shared-cache edits are needed.
 Arcade's `GenerateInternalsVisibleToFile` now invokes the existing
-`WriteCodeFragment` worker with empty declared file inputs and the already named
-source file as its explicit output in hardened mode. Compile and clean items
-are published statically; F# retains `CompileBefore`. Ordinary invocation keeps
+`WriteCodeFragment` operation with the already named source file as its explicit
+output. Genbuild declares the hosted tool's CodeDOM dependency. Compile and
+clean items are published statically; F# retains `CompileBefore`. Ordinary invocation keeps
 its task-output items and does not pass the prototype-only declaration parameters.
 The focused regression imports the staged actual Arcade target. It reproduces
 the previous `MSB4286`, then checks C# and VB source bytes and compile/clean items
@@ -1345,7 +1336,7 @@ The action declares the parent DLL input and generated C# output, composing the
 existing `GetAssemblyAttributes` and `WriteCodeFragment` implementations without
 reading the DLL during construction. Authored attributes precede parent-derived
 attributes and the culture attribute, exactly as in the ordinary target.
-`FormatCsc` and `CompileManaged` consume that known source and the culture's resources;
+`FormatCsc` and `DeclaredExec` consume that known source and the culture's resources;
 separate per-culture compiler items avoid contaminating main compilation.
 Declared `CopyFiles` actions publish the satellites. Ordinary extraction,
 compilation and copy paths retain their existing behavior.
@@ -1722,7 +1713,7 @@ compilation/materialization test; compiler, generated-tree, facade and
 platform-stub checks all pass.
 
 The standalone toolset builds and stages both source-built compilers. VB now uses
-`FormatVbc` and the shared `CompileManaged` executor, with the same deterministic
+`FormatVbc` and the shared `DeclaredExec` compiler action, with the same deterministic
 footprint/path-map policy as C#. Preparation captures VB's compiler/analyzer
 closure per configured framework. Resource formatting uses VB's root namespace
 and flattened basename policy without source discovery. Ordinary Vbc and resource

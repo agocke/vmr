@@ -154,7 +154,7 @@ namespace Microsoft.CodeAnalysis.BuildTasks.UnitTests
                 var overrides = new CommandLineBuilder();
                 overrides.AppendSwitch("/deterministic-");
                 overrides.AppendSwitchIfNotNull("/pathmap:", unsafePath + "=" + unsafePath);
-                var compile = new CompileCsc
+                var compile = new CompileManaged
                 {
                     BuildEngine = new MockEngine(),
                     TaskEnvironment = format.TaskEnvironment,

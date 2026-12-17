@@ -1,13 +1,11 @@
 ﻿// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
-using Microsoft.Build.Framework;
-
 namespace XliffTasks.Tasks;
 
 internal static class TaskItemExtensions
 {
-    public static string GetMetadataOrThrow(this ITaskItem item, string key)
+    public static string GetMetadataOrThrow(this XlfItem item, string key)
     {
         string value = item.GetMetadata(key);
 
@@ -19,7 +17,7 @@ internal static class TaskItemExtensions
         return value;
     }
 
-    public static string GetMetadataOrDefault(this ITaskItem item, string key, string defaultValue)
+    public static string GetMetadataOrDefault(this XlfItem item, string key, string defaultValue)
     {
         string value = item.GetMetadata(key);
 

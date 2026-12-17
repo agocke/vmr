@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Microsoft.Build.BackEnd;
@@ -32,6 +33,12 @@ internal sealed class HardenedTaskDescriptor
     internal static readonly HardenedTaskDescriptor Unaudited =
         new(HardenedTaskClassification.Unaudited);
 
+    // DeclaredExec is lowered by registration; it is never loaded or run during construction.
+    internal static readonly HardenedTaskDescriptor DeclaredExec =
+        new(HardenedTaskClassification.DeclaredIO,
+            inputPathParameters: ["DeclaredInputs"],
+            outputPathParameters: ["DeclaredOutputs"]);
+
     internal HardenedTaskDescriptor(
         HardenedTaskClassification classification,
         IReadOnlyList<string> inputPathParameters = null,
@@ -59,6 +66,8 @@ internal sealed class HardenedTaskDescriptor
 
 internal static class HardenedTaskClassificationResolver
 {
+    internal const string DeclaredExecType = "GenBuild.Tasks.DeclaredExec";
+
     private static readonly IReadOnlyList<string> s_declaredIOInputPathParameters = ["DeclaredInputs"];
     private static readonly IReadOnlyList<string> s_declaredIOOutputPathParameters = ["DeclaredOutputs"];
     private static readonly ConditionalWeakTable<LoadedType, HardenedTaskDescriptor> s_descriptors = new();
@@ -69,6 +78,12 @@ internal static class HardenedTaskClassificationResolver
         ProjectTaskInstance task,
         TaskHostParameters taskIdentityParameters)
     {
+        if (IsDeclaredExecName(task.Name) &&
+            RegistersDeclaredExec(project, loggingContext, task.Name, taskIdentityParameters))
+        {
+            return HardenedTaskDescriptor.DeclaredExec;
+        }
+
         LoadedType loadedType;
         if (TaskClassRegistry.TryGetRegistration(task.Name, out TaskClassRegistration registration))
         {
@@ -101,6 +116,23 @@ internal static class HardenedTaskClassificationResolver
         return resolved && loadedType is not null
             ? Describe(loadedType)
             : HardenedTaskDescriptor.Unaudited;
+    }
+
+    internal static bool IsDeclaredExecName(string name)
+        => name.Equals("DeclaredExec", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".DeclaredExec", StringComparison.OrdinalIgnoreCase);
+
+    private static bool RegistersDeclaredExec(
+        ProjectInstance project,
+        LoggingContext loggingContext,
+        string taskName,
+        TaskHostParameters taskIdentityParameters)
+    {
+        bool registered = project.TaskRegistry.TryGetRegisteredTaskForAction(
+                taskName, taskIdentityParameters, true, loggingContext, out _, out string typeName, out _) ||
+            project.TaskRegistry.TryGetRegisteredTaskForAction(
+                taskName, taskIdentityParameters, false, loggingContext, out _, out typeName, out _);
+        return registered && string.Equals(typeName, DeclaredExecType, StringComparison.OrdinalIgnoreCase);
     }
 
     private static HardenedTaskDescriptor Describe(LoadedType loadedType)

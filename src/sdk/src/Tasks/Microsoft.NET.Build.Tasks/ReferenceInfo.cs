@@ -4,7 +4,6 @@
 #nullable disable
 
 using System.Reflection;
-using Microsoft.Build.Framework;
 
 namespace Microsoft.NET.Build.Tasks
 {
@@ -40,10 +39,10 @@ namespace Microsoft.NET.Build.Tasks
             _resourceAssemblies = new List<ResourceAssemblyInfo>();
         }
 
-        public static IEnumerable<ReferenceInfo> CreateReferenceInfos(IEnumerable<ITaskItem> referencePaths)
+        public static IEnumerable<ReferenceInfo> CreateReferenceInfos(IEnumerable<DepsItem> referencePaths)
         {
             List<ReferenceInfo> referenceInfos = new();
-            foreach (ITaskItem referencePath in referencePaths)
+            foreach (DepsItem referencePath in referencePaths)
             {
                 referenceInfos.Add(CreateReferenceInfo(referencePath));
             }
@@ -52,13 +51,13 @@ namespace Microsoft.NET.Build.Tasks
         }
 
         public static IEnumerable<ReferenceInfo> CreateDirectReferenceInfos(
-            IEnumerable<ITaskItem> referencePaths,
-            IEnumerable<ITaskItem> referenceSatellitePaths,
+            IEnumerable<DepsItem> referencePaths,
+            IEnumerable<DepsItem> referenceSatellitePaths,
             LockFileLookup lockFileLookup,
-            Func<ITaskItem, bool> isRuntimeAssembly,
+            Func<DepsItem, bool> isRuntimeAssembly,
             bool includeProjectsNotInAssetsFile)
         {
-            bool lockFileContainsProject(ITaskItem referencePath)
+            bool lockFileContainsProject(DepsItem referencePath)
             {
                 if (lockFileLookup == null)
                 {
@@ -95,47 +94,47 @@ namespace Microsoft.NET.Build.Tasks
                 return lockFileLookup.GetProject(projectName) != null;
             }
 
-            IEnumerable<ITaskItem> directReferencePaths = referencePaths
+            IEnumerable<DepsItem> directReferencePaths = referencePaths
                 .Where(r => !lockFileContainsProject(r) && !IsNuGetReference(r) && isRuntimeAssembly(r));
 
             return CreateFilteredReferenceInfos(directReferencePaths, referenceSatellitePaths);
         }
 
-        private static bool IsNuGetReference(ITaskItem reference)
+        private static bool IsNuGetReference(DepsItem reference)
         {
             return reference.HasMetadataValue("NuGetSourceType")
                 && !reference.HasMetadataValue("NuGetIsFrameworkReference", "true");
         }
 
-        public static bool IsProjectReference(ITaskItem reference)
+        public static bool IsProjectReference(DepsItem reference)
         {
             return reference.HasMetadataValue(MetadataKeys.ReferenceSourceTarget, "ProjectReference");
         }
 
         public static IEnumerable<ReferenceInfo> CreateDependencyReferenceInfos(
-            IEnumerable<ITaskItem> referenceDependencyPaths,
-            IEnumerable<ITaskItem> referenceSatellitePaths,
-            Func<ITaskItem, bool> isRuntimeAssembly)
+            IEnumerable<DepsItem> referenceDependencyPaths,
+            IEnumerable<DepsItem> referenceSatellitePaths,
+            Func<DepsItem, bool> isRuntimeAssembly)
         {
-            IEnumerable<ITaskItem> indirectReferencePaths = referenceDependencyPaths
+            IEnumerable<DepsItem> indirectReferencePaths = referenceDependencyPaths
                 .Where(r => !IsNuGetReference(r) && isRuntimeAssembly(r));
 
             return CreateFilteredReferenceInfos(indirectReferencePaths, referenceSatellitePaths);
         }
 
         private static IEnumerable<ReferenceInfo> CreateFilteredReferenceInfos(
-            IEnumerable<ITaskItem> referencePaths,
-            IEnumerable<ITaskItem> referenceSatellitePaths)
+            IEnumerable<DepsItem> referencePaths,
+            IEnumerable<DepsItem> referenceSatellitePaths)
         {
             Dictionary<string, ReferenceInfo> directReferences = new();
 
-            foreach (ITaskItem referencePath in referencePaths)
+            foreach (DepsItem referencePath in referencePaths)
             {
                 ReferenceInfo referenceInfo = CreateReferenceInfo(referencePath);
                 directReferences.Add(referenceInfo.FullPath, referenceInfo);
             }
 
-            foreach (ITaskItem referenceSatellitePath in referenceSatellitePaths)
+            foreach (DepsItem referenceSatellitePath in referenceSatellitePaths)
             {
                 string originalItemSpec = referenceSatellitePath.GetMetadata("OriginalItemSpec");
                 if (!string.IsNullOrEmpty(originalItemSpec))
@@ -153,7 +152,7 @@ namespace Microsoft.NET.Build.Tasks
             return directReferences.Values;
         }
 
-        internal static ReferenceInfo CreateReferenceInfo(ITaskItem referencePath)
+        internal static ReferenceInfo CreateReferenceInfo(DepsItem referencePath)
         {
             string fullPath = referencePath.ItemSpec;
             string name = Path.GetFileNameWithoutExtension(fullPath);
@@ -172,7 +171,7 @@ namespace Microsoft.NET.Build.Tasks
                 packageName, packageVersion, pathInPackage, destinationSubPath);
         }
 
-        private static string GetVersion(ITaskItem referencePath)
+        private static string GetVersion(DepsItem referencePath)
         {
             string version = referencePath.GetMetadata("Version");
 

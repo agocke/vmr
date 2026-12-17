@@ -1,43 +1,63 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+#if !GENBUILD
 using Microsoft.Build.Framework;
+#endif
 using Microsoft.Extensions.DependencyModel;
+using NuGet.ProjectModel;
 using NuGet.RuntimeModel;
 
 namespace Microsoft.NET.Build.Tasks;
 
+#if !GENBUILD
 /// <summary>
 /// Writes a dependency manifest from explicit metadata and declared file contents.
 /// </summary>
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
 [MSBuildMultiThreadableTask]
-public sealed class WriteDepsFile : GenerateDepsFile
+public sealed partial class WriteDepsFile : GenerateDepsFile
 {
-    public ITaskItem[] DeclaredInputs { get; set; } = [];
-    public ITaskItem[] DeclaredOutputs { get; set; } = [];
-    public string? ReferenceAssembliesPath { get; set; }
-
     protected override void ExecuteCore()
     {
-        var inputs = new HashSet<string>(DeclaredInputs.Select(item => TaskEnvironment.GetAbsolutePath(item.ItemSpec).Value), PathComparer);
-        string output = TaskEnvironment.GetAbsolutePath(DepsFilePath).Value;
-        if (DeclaredOutputs.Length != 1 || !PathComparer.Equals(output, TaskEnvironment.GetAbsolutePath(DeclaredOutputs[0].ItemSpec).Value))
+        DependencyContext context = CreateDeclaredManifest(
+            path => TaskEnvironment.GetAbsolutePath(path).Value,
+            path => TaskEnvironment.GetInputPath(path).Value,
+            path => LockFileCache.ReadLockFile(path, Log));
+        WriteDependencyContext(context, TaskEnvironment.GetAbsolutePath(DepsFilePath));
+    }
+}
+#endif
+
+public sealed partial class WriteDepsFile
+{
+    public DepsItem[] DeclaredInputs { get; set; } = [];
+    public DepsItem[] DeclaredOutputs { get; set; } = [];
+    public string? ReferenceAssembliesPath { get; set; }
+
+    private DependencyContext CreateDeclaredManifest(Func<string, string> absolutePath,
+        Func<string, string> inputPath, Func<string, LockFile> readLockFile)
+    {
+        var inputs = new HashSet<string>(DeclaredInputs.Select(item => absolutePath(item.ItemSpec)), PathComparer);
+        string output = absolutePath(DepsFilePath);
+        if (DeclaredOutputs.Length != 1 || !PathComparer.Equals(output, absolutePath(DeclaredOutputs[0].ItemSpec)))
         {
             throw new BuildErrorException(Strings.UnsupportedDepsFileParameter, nameof(DeclaredOutputs), DepsFilePath);
         }
 
         string assetsPath = Input(AssetsFilePath);
-        var lockFile = LockFileCache.ReadLockFile(assetsPath, Log);
+        var lockFile = readLockFile(assetsPath);
         RuntimeGraph? runtimeGraph = IsSelfContained ? JsonRuntimeFormat.ReadRuntimeGraph(Input(RuntimeGraphPath)) : null;
-        var context = BuildDependencyContext(
-            TaskEnvironment.GetAbsolutePath(ProjectPath),
+        var context = DependencyManifest.Create(
+            this,
+            absolutePath(ProjectPath),
             lockFile,
             runtimeGraph,
             ReferenceAssembliesPath,
+            path => Path.GetFullPath(absolutePath(path)),
             ResolveRuntimeFile);
         ValidatePaths(context);
-        WriteDependencyContext(context, TaskEnvironment.GetAbsolutePath(DepsFilePath));
+        return context;
 
         string Input(string path)
         {
@@ -46,13 +66,13 @@ public sealed class WriteDepsFile : GenerateDepsFile
                 throw new BuildErrorException(Strings.UnsupportedDepsFileParameter, nameof(DeclaredInputs), path);
             }
 
-            string logicalPath = TaskEnvironment.GetAbsolutePath(path).Value;
+            string logicalPath = absolutePath(path);
             if (!inputs.Contains(logicalPath))
             {
                 throw new BuildErrorException(Strings.UndeclaredDepsFileInput, logicalPath);
             }
 
-            return TaskEnvironment.GetInputPath(path).Value;
+            return inputPath(path);
         }
 
         RuntimeFile ResolveRuntimeFile(string path, string sourcePath, string localPath)

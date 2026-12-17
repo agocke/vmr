@@ -271,13 +271,10 @@
          Win32Manifest="$(Win32Manifest)"
          Win32Resource="$(Win32Resource)"
          SourceLink="$(SourceLink)">
-      <Output TaskParameter="CompilerArguments" PropertyName="_HardenedCscArguments" />
-      <Output TaskParameter="SandboxArguments" PropertyName="_HardenedCscSandboxArguments" />
-      <Output TaskParameter="ArgumentPaths" ItemName="_HardenedCscArgumentPath" />
+      <Output TaskParameter="ResponseFileCommands" PropertyName="_HardenedCscResponse" />
       <Output TaskParameter="CompilerInputs" ItemName="_HardenedCscInput" />
       <Output TaskParameter="CompilerOutputs" ItemName="_HardenedCscOutput" />
       <Output TaskParameter="CompilerOutputTrees" ItemName="_HardenedCscTree" />
-      <Output TaskParameter="PathMappings" ItemName="_HardenedCscPathMapping" />
     </FormatCsc>
 
     <ResolveCompilerDependencies Condition="'$(MSBuildHardenedGraph)' == 'true'"
@@ -286,16 +283,14 @@
       <Output TaskParameter="Dependencies" ItemName="_CompilerAnalyzerDependency" />
     </ResolveCompilerDependencies>
 
-    <CompileManaged Condition="'$(MSBuildHardenedGraph)' == 'true'"
-                SandboxArguments="$(_HardenedCscSandboxArguments)"
-                ArgumentPaths="@(_HardenedCscArgumentPath)"
-                DotNetHost="$(DOTNET_HOST_PATH)"
-                CompilerAssembly="$([MSBuild]::NormalizePath('$(_BuildTasksDirectory)', 'bincore/csc.dll'))"
-                CompilerArguments="$(_HardenedCscArguments)"
-                PathMappings="@(_HardenedCscPathMapping)"
-                DeclaredInputs="$(DOTNET_HOST_PATH);@(_CompilerToolInput);@(_CompilerAnalyzerDependency);@(_HardenedCscInput)"
-                DeclaredOutputs="@(_HardenedCscOutput)"
-                DeclaredOutputTrees="@(_HardenedCscTree)" />
+    <!-- /noconfig must be on the direct command line, not in the response file. -->
+    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true'"
+                  Executable="$(DOTNET_HOST_PATH)"
+                  Arguments="exec;--roll-forward;Major;$([MSBuild]::NormalizePath('$(_BuildTasksDirectory)', 'bincore/csc.dll'));/noconfig"
+                  ResponseFileCommands="$(_HardenedCscResponse)"
+                  DeclaredInputs="$(DOTNET_HOST_PATH);@(_CompilerToolInput);@(_CompilerAnalyzerDependency);@(_HardenedCscInput)"
+                  DeclaredOutputs="@(_HardenedCscOutput)"
+                  DeclaredOutputTrees="@(_HardenedCscTree)" />
 
     <ItemGroup Condition="'$(MSBuildHardenedGraph)' == 'true'">
       <FileWrites Include="@(_HardenedCscOutput);@(_HardenedCscTree->'%(ReceiptFile)')" />

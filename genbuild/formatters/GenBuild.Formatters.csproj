@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <RunAnalyzersDuringBuild>true</RunAnalyzersDuringBuild>
+    <WarningsAsErrors>$(WarningsAsErrors);RS0030</WarningsAsErrors>
+    <DefineConstants>$(DefineConstants);GENBUILD_FORMATTER</DefineConstants>
+    <_AnalyzerBin>$(GenBuildRoslynArtifactsDirectory)bin/</_AnalyzerBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <Analyzer Include="$(_AnalyzerBin)Microsoft.CodeAnalysis.BannedApiAnalyzers/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.BannedApiAnalyzers.dll" />
+    <Analyzer Include="$(_AnalyzerBin)Microsoft.CodeAnalysis.CSharp.BannedApiAnalyzers/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CSharp.BannedApiAnalyzers.dll" />
+    <AdditionalFiles Include="BannedSymbols.txt" />
+
+    <!-- Share the parameter and formatting code, never the ToolTask execution adapter. -->
+    <Compile Include="../../src/runtime/src/tools/illink/src/ILLink.Tasks/LinkTask.cs" Link="LinkTask.cs" />
+    <Reference Include="Microsoft.Build.Framework" HintPath="$(GenBuildMSBuildFrameworkAssembly)" Private="false" />
+    <Reference Include="Microsoft.Build.Utilities.Core" HintPath="$(GenBuildMSBuildUtilitiesAssembly)" Private="false" />
+  </ItemGroup>
+</Project>

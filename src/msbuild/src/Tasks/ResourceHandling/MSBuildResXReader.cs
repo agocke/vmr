@@ -4,10 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using System.Text;
-using System.Xml;
-using System.Xml.Linq;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 using Microsoft.Build.Shared.FileSystem;
@@ -22,29 +19,11 @@ namespace Microsoft.Build.Tasks.ResourceHandling
         public static IReadOnlyList<IResource> ReadResources(Stream s, string filename, bool pathsRelativeToBasePath, TaskLoggingHelper log, bool logWarningForBinaryFormatter, bool stringsOnly = false)
         {
             var resources = new List<IResource>();
-            var aliases = new Dictionary<string, string>();
-
             try
             {
-                using (var xmlReader = new XmlTextReader(s) { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null })
+                foreach (ResXData data in ResXData.Read(s))
                 {
-                    xmlReader.WhitespaceHandling = WhitespaceHandling.All;
-
-                    XDocument doc = XDocument.Load(xmlReader, LoadOptions.PreserveWhitespace);
-                    foreach (XElement elem in doc.Element("root").Elements())
-                    {
-                        switch (elem.Name.LocalName)
-                        {
-                            case "assembly":
-                                ParseAssemblyAlias(aliases, elem);
-                                break;
-                            case "resheader":
-                                break;
-                            case "data":
-                                ParseData(filename, pathsRelativeToBasePath, resources, aliases, elem, log, logWarningForBinaryFormatter, stringsOnly);
-                                break;
-                        }
-                    }
+                    ParseData(filename, pathsRelativeToBasePath, resources, data, log, logWarningForBinaryFormatter, stringsOnly);
                 }
 
                 return resources;
@@ -55,109 +34,27 @@ namespace Microsoft.Build.Tasks.ResourceHandling
             }
         }
 
-        private static void ParseAssemblyAlias(Dictionary<string, string> aliases, XElement elem)
-        {
-            string alias = elem.Attribute("alias")?.Value;
-            string name = elem.Attribute("name").Value;
-
-            if (string.IsNullOrEmpty(alias))
-            {
-                AssemblyName assemblyName = new AssemblyName(name);
-
-                alias = assemblyName.Name;
-            }
-
-            // Match original last-alias-definition-wins behavior
-            // https://github.com/dotnet/winforms/blob/33b9fe202f3dc1b8e7c4bf28492f8bd3252f1a20/src/System.Windows.Forms/src/System/Resources/ResXResourceReader.cs#L732-L738
-            aliases[alias] = name;
-        }
-
         // Consts from https://github.com/dotnet/winforms/blob/16b192389b377c647ab3d280130781ab1a9d3385/src/System.Windows.Forms/src/System/Resources/ResXResourceWriter.cs#L46-L63
         private const string Beta2CompatSerializedObjectMimeType = "text/microsoft-urt/psuedoml-serialized/base64";
         private const string CompatBinSerializedObjectMimeType = "text/microsoft-urt/binary-serialized/base64";
         private const string BinSerializedObjectMimeType = "application/x-microsoft.net.object.binary.base64";
         private const string ByteArraySerializedObjectMimeType = "application/x-microsoft.net.object.bytearray.base64";
-        private const string StringTypeNamePrefix = "System.String, mscorlib,";
-        private const string StringTypeName40 = "System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089";
         private const string MemoryStreamTypeNamePrefix = "System.IO.MemoryStream, mscorlib,";
-
-        private static string GetFullTypeNameFromAlias(string aliasedTypeName, Dictionary<string, string> aliases)
-        {
-            if (aliasedTypeName == null)
-            {
-                return StringTypeName40;
-            }
-
-            int indexStart = aliasedTypeName.IndexOf(',');
-            if (aliases.TryGetValue(aliasedTypeName.Substring(indexStart + 2), out string fullAssemblyIdentity))
-            {
-#if NET
-                return string.Concat(aliasedTypeName.AsSpan(0, indexStart + 2), fullAssemblyIdentity);
-#else
-                return aliasedTypeName.Substring(0, indexStart + 2) + fullAssemblyIdentity;
-#endif
-            }
-
-            // Allow "System.String" bare
-            if (aliasedTypeName.Equals("System.String", StringComparison.Ordinal))
-            {
-                return StringTypeName40;
-            }
-
-            // No alias found. Hope it's sufficiently complete to be resolved at runtime
-            return aliasedTypeName;
-        }
 
         private static void ParseData(
             string resxFilename,
             bool pathsRelativeToBasePath,
             List<IResource> resources,
-            Dictionary<string, string> aliases,
-            XElement elem,
+            ResXData data,
             TaskLoggingHelper log,
             bool logWarningForBinaryFormatter,
             bool stringsOnly)
         {
-            string name = elem.Attribute("name").Value;
-            string value;
-            bool preserve = elem.Attribute(XName.Get("space", "http://www.w3.org/XML/1998/namespace"))?.Value == "preserve";
-
-            XElement valueElement = elem.Element("value");
-            if (valueElement is null)
+            var (name, value, typename, mimetype, location) = data;
+            if (data.IsInlineString)
             {
-                if (elem.HasElements)
-                {
-                    throw new NotImplementedException("User-facing error for bad resx that has child elements but not `value`");
-                }
-
-                value = elem.Value;
-            }
-            else
-            {
-                value = valueElement.Value;
-                if (!preserve && string.IsNullOrWhiteSpace(value))
-                {
-                    value = string.Empty;
-                }
-            }
-
-            string typename = elem.Attribute("type")?.Value;
-            string mimetype = elem.Attribute("mimetype")?.Value;
-
-            typename = GetFullTypeNameFromAlias(typename, aliases);
-
-            if (IsString(typename))
-            {
-                if (mimetype == null)
-                {
-                    // If nothing is specified, or String is explicitly specified
-                    // with no mimetype: read the string from the resx and return it.
-                    resources.Add(new StringResource(name, value, resxFilename));
-                    return;
-                }
-
-                // It's a string, but it might be represented oddly.
-                // Fall through to see if one of the serializers can handle it.
+                resources.Add(new StringResource(name, value, resxFilename));
+                return;
             }
 
             if (stringsOnly)
@@ -215,7 +112,7 @@ namespace Microsoft.Build.Tasks.ResourceHandling
                         // Warn of BinaryFormatter exposure (SDK should turn this on by default in .NET 8+)
                         if (logWarningForBinaryFormatter)
                         {
-                            log?.LogWarningWithCodeFromResources(null, resxFilename, ((IXmlLineInfo)elem).LineNumber, ((IXmlLineInfo)elem).LinePosition, 0, 0, "GenerateResource.BinaryFormatterUse", name);
+                            log?.LogWarningWithCodeFromResources(null, resxFilename, location.LineNumber, location.LinePosition, 0, 0, "GenerateResource.BinaryFormatterUse", name);
                         }
 
                         // BinaryFormatter from byte array
@@ -313,7 +210,7 @@ namespace Microsoft.Build.Tasks.ResourceHandling
 
         internal static bool IsString(string fileRefType)
         {
-            return fileRefType.StartsWith(StringTypeNamePrefix, StringComparison.Ordinal);
+            return ResXData.IsString(fileRefType);
         }
 
         internal static bool IsMemoryStream(string fileRefType)

@@ -3,7 +3,6 @@
 
 #nullable disable
 
-using Microsoft.Build.Framework;
 using NuGet.Packaging.Core;
 using NuGet.Versioning;
 
@@ -11,7 +10,7 @@ namespace Microsoft.NET.Build.Tasks
 {
     internal static partial class ItemUtilities
     {
-        public static PackageIdentity GetPackageIdentity(ITaskItem item)
+        public static PackageIdentity GetPackageIdentity(DepsItem item)
         {
             string packageName = item.GetMetadata(MetadataKeys.NuGetPackageId);
             string packageVersion = item.GetMetadata(MetadataKeys.NuGetPackageVersion);

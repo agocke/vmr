@@ -56,83 +56,11 @@ namespace Microsoft.NET.Build.Tasks
 
         internal static LockFile ReadLockFile(string path, Logger log)
         {
-            // https://github.com/NuGet/Home/issues/6732
-            //
-            // LockFileUtilties.GetLockFile has odd error handling:
-            //
-            //   1. Exceptions creating TextReader from path (after up to 3 tries) will
-            //      bubble out.
-            //
-            //   2. There's an up-front File.Exists that returns null without logging
-            //      anything.
-            //
-            //   3. Any other exception whatsoever is logged by its Message property
-            //      alone, and an empty, non-null lock file is returned.
-            //
-            // This wrapper will never return null or empty lock file and instead throw 
-            // if the assets file is not found  or cannot be read for any other reason.
-
-            LockFile lockFile;
-
-            try
-            {
-                lockFile = LockFileUtilities.GetLockFile(
-                    path,
-                    new ThrowOnLockFileLoadError(log));
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                // Case 1
-                throw new BuildErrorException(
-                    string.Format(Strings.ErrorReadingAssetsFile, ex.Message),
-                    ex);
-            }
-
-            if (lockFile == null)
-            {
-                // Case 2
-                // NB: Cannot be moved to our own up-front File.Exists check or else there would be
-                // a race where we still need to handle null for delete between our check and 
-                // NuGet's.
-                throw new BuildErrorException(Strings.AssetsFileNotFound, path);
-            }
-
-            return lockFile;
-        }
-
-        // Case 3
-        // Force an exception on errors reading the lock file
-        // Non-errors are not logged today, but push them to the build log in case they are in the future.
-        private sealed class ThrowOnLockFileLoadError : LoggerBase
-        {
-            private Logger _log;
-
-            public ThrowOnLockFileLoadError(Logger log)
-            {
-                _log = log;
-            }
-
-            public override void Log(ILogMessage message)
-            {
-                if (message.Level == LogLevel.Error)
-                {
-                    throw new BuildErrorException(
-                        string.Format(Strings.ErrorReadingAssetsFile, message.Message));
-                }
-
-                _log.Log(
-                    new Message(
-                        level: message.Level == LogLevel.Warning ? MessageLevel.Warning : MessageLevel.NormalImportance,
-                        code: message.Code == NuGetLogCode.Undefined ? default : message.Code.ToString(),
-                        file: message.ProjectPath,
-                        text: message.Message));
-            }
-
-            public override System.Threading.Tasks.Task LogAsync(ILogMessage message)
-            {
-                Log(message);
-                return Task.CompletedTask;
-            }
+            return LockFileReader.Read(path, message => log.Log(new Message(
+                level: message.Level == LogLevel.Warning ? MessageLevel.Warning : MessageLevel.NormalImportance,
+                code: message.Code == NuGetLogCode.Undefined ? default : message.Code.ToString(),
+                file: message.ProjectPath,
+                text: message.Message)));
         }
     }
 }

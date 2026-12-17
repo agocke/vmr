@@ -2,8 +2,6 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
-using System.Collections.Generic;
-using System.IO;
 using Microsoft.Build.Framework;
 
 #nullable enable
@@ -35,28 +33,19 @@ public sealed class CopyFiles : TaskExtension, IMultiThreadableTask
 
         string[] sources = GetPaths(SourceFiles);
         string[] destinations = GetPaths(DestinationFiles);
-        HashSet<string> inputs = new(sources, FileUtilities.PathComparer);
-        HashSet<string> outputs = new(destinations, FileUtilities.PathComparer);
-        if (!inputs.SetEquals(GetPaths(DeclaredInputs)))
+        string? invalid = DeclaredFileOperations.InvalidCopyParameter(sources, destinations,
+            GetPaths(DeclaredInputs), GetPaths(DeclaredOutputs), FileUtilities.PathComparer);
+        if (invalid is not null)
         {
-            return Invalid(nameof(DeclaredInputs));
-        }
-        if (!outputs.SetEquals(GetPaths(DeclaredOutputs)))
-        {
-            return Invalid(nameof(DeclaredOutputs));
-        }
-        if (outputs.Count != destinations.Length || outputs.Overlaps(inputs))
-        {
-            return Invalid(nameof(DestinationFiles));
+            Log.LogErrorWithCodeFromResources("General.InvalidValue", invalid, nameof(CopyFiles));
+            return false;
         }
 
         for (int i = 0; i < sources.Length; i++)
         {
             try
             {
-                using FileStream source = File.OpenRead(TaskEnvironment.GetInputPath(sources[i]));
-                using FileStream destination = File.Create(TaskEnvironment.GetOutputPath(destinations[i]));
-                source.CopyTo(destination);
+                DeclaredFileOperations.Copy(TaskEnvironment.GetInputPath(sources[i]), TaskEnvironment.GetOutputPath(destinations[i]));
             }
             catch (Exception e) when (ExceptionHandling.IsIoRelatedException(e))
             {
@@ -70,10 +59,4 @@ public sealed class CopyFiles : TaskExtension, IMultiThreadableTask
 
     private string[] GetPaths(ITaskItem[] items) =>
         Array.ConvertAll(items, item => FileUtilities.NormalizePath(TaskEnvironment.GetAbsolutePath(item.ItemSpec)).Value);
-
-    private bool Invalid(string parameter)
-    {
-        Log.LogErrorWithCodeFromResources("General.InvalidValue", parameter, nameof(CopyFiles));
-        return false;
-    }
 }

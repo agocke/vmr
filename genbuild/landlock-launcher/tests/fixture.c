@@ -565,6 +565,14 @@ main(int argc, char **argv)
     if (strcmp(argv[1], "read") == 0 && argc == 3) {
         return read_known_file(argv[2]);
     }
+    if (strcmp(argv[1], "tool-output") == 0 && argc == 4) {
+        int fd = open(argv[2], O_RDWR);
+        char byte;
+        if (fd < 0 || read(fd, &byte, 1) != 0 || write(fd, "new", 3) != 3 || close(fd) != 0) {
+            return 1;
+        }
+        return expect_read_denied(argv[3]);
+    }
     if (strcmp(argv[1], "read-one-byte") == 0 && argc == 3) {
         return read_one_byte(argv[2]) == 0 ? 0 : 79;
     }

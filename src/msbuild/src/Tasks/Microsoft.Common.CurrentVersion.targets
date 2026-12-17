@@ -3941,9 +3941,12 @@ Copyright (C) Microsoft Corporation. All rights reserved.
           Inputs="$(MSBuildAllProjects)"
           Outputs="$(AssemblyAttributesPath)"
           Condition="'@(AssemblyAttributes)' != '' and '$(GenerateAdditionalSources)' == 'true'">
+    <PropertyGroup Condition="'$(MSBuildActionToolHost)' != ''">
+      <_AdditionalSourcesCodeDom>$(MSBuildToolsPath)/tool-host/System.CodeDom.dll</_AdditionalSourcesCodeDom>
+    </PropertyGroup>
     <WriteCodeFragment
           AssemblyAttributes="@(AssemblyAttributes)"
-          DeclaredInputs=""
+          DeclaredInputs="$(_AdditionalSourcesCodeDom)"
           DeclaredOutputs="$(AssemblyAttributesPath)"
           OutputFile="$(AssemblyAttributesPath)"
           Language="$(Language)">

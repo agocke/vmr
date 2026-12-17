@@ -25,6 +25,10 @@ public sealed class FormatCsc : Csc
     [Output]
     public string CompilerArguments { get; private set; } = "";
 
+    /// <summary>The complete response file for running the compiler directly, for example with DeclaredExec.</summary>
+    [Output]
+    public string ResponseFileCommands { get; private set; } = "";
+
     [Output]
     public string SandboxArguments { get; private set; } = "";
 
@@ -55,6 +59,7 @@ public sealed class FormatCsc : Csc
         }
 
         CompilerArguments = GenerateResponseFileContents();
+        ResponseFileCommands = invocation.FormatResponseFileCommands(CompilerArguments) ?? "";
         CompilerInputs = invocation.Inputs;
         CompilerOutputs = invocation.Outputs;
         CompilerOutputTrees = invocation.OutputTrees;

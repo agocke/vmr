@@ -1,9 +1,18 @@
 <Project>
+  <UsingTask TaskName="Microsoft.Build.Tasks.CopyFiles" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll"
+             Condition="'$(UseProjectRegistration)' == 'true'" />
+  <PropertyGroup>
+    <WritePath Condition="'$(WritePath)' == ''">action.txt</WritePath>
+    <SecondCopy Condition="'$(SecondCopy)' == ''">out/second.txt</SecondCopy>
+  </PropertyGroup>
   <Target Name="Build">
-    <WriteLinesToFile File="$(MSBuildProjectDirectory)/action.txt"
+    <WriteText File="out/empty.txt" Text="" DeclaredInputs="" DeclaredOutputs="out/empty.txt" />
+    <WriteLinesToFile File="$(MSBuildProjectDirectory)/$(WritePath)"
                       Lines="executed outside MSBuild"
-                      Overwrite="true"
+                      Overwrite="yes"
                       DeclaredInputs=""
                       DeclaredOutputs="$(MSBuildProjectDirectory)/action.txt" />
+    <CopyFiles SourceFiles="action.txt;./action.txt" DestinationFiles="out/first.txt;$(SecondCopy)"
+               DeclaredInputs="action.txt" DeclaredOutputs="out/first.txt;out/second.txt" />
   </Target>
 </Project>

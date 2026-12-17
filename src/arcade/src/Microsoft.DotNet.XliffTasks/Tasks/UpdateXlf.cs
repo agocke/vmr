@@ -3,7 +3,6 @@
 
 using Microsoft.Build.Framework;
 using System.IO;
-using XliffTasks.Model;
 
 namespace XliffTasks.Tasks;
 
@@ -18,12 +17,6 @@ public sealed class UpdateXlf : XlfTask
 
     [Required]
     public bool AllowModification { get; set; }
-
-    private const string HowToUpdate =
-        "Run `msbuild /t:UpdateXlf` to update .xlf files or set UpdateXlfOnBuild=true"
-        + " to update them on every build, but note that it is strongly discouraged to set"
-        + " UpdateXlfOnBuild=true in official/CI build environments as they should not"
-        + " modify source code during the build.";
 
     protected override void ExecuteCore()
     {
@@ -45,58 +38,14 @@ public sealed class UpdateXlf : XlfTask
             throw new BuildErrorException("UpdateXlf cannot modify source XLF files in place during sandboxed execution.");
         }
 
-        foreach (ITaskItem item in sources)
-        {
-            string sourcePath = item.ItemSpec;
-            string sourceDocumentPath = item.GetMetadataOrDefault(MetadataKey.SourceDocumentPath, item.ItemSpec);
-            string sourceFormat = item.GetMetadataOrThrow(MetadataKey.XlfSourceFormat);
-            AbsolutePath logicalSourcePath = taskEnvironment.GetAbsolutePath(sourcePath);
-            TranslatableDocument sourceDocument = XlfTask.LoadSourceDocument(
-                logicalSourcePath, taskEnvironment.GetInputPath(sourcePath), sourceFormat);
-            string sourceDocumentId = XlfTask.GetSourceDocumentId(sourcePath);
-
-            foreach (string language in languages)
+        XlfTask.UpdateSources(sources, languages, allowModification,
+            path => taskEnvironment.GetAbsolutePath(path),
+            path => taskEnvironment.GetInputPath(path),
+            (xlfPath, xlfDocument) =>
             {
-                string xlfPath = XlfTask.GetXlfPath(sourceDocumentPath, language);
-                AbsolutePath absoluteXlfPath = taskEnvironment.GetAbsolutePath(xlfPath);
-                AbsolutePath inputXlfPath = taskEnvironment.GetInputPath(xlfPath);
-                XlfDocument xlfDocument;
-
-                try
-                {
-                    xlfDocument = XlfTask.LoadXlfDocument(
-                        absoluteXlfPath, inputXlfPath, language, createIfNonExistent: allowModification);
-                }
-                // The helper records the logical path in FileName rather than exposing the staged path.
-                catch (FileNotFoundException fileNotFoundEx) when (fileNotFoundEx.FileName == absoluteXlfPath.GetCanonicalForm().Value)
-                {
-                    Release.Assert(!allowModification);
-                    throw new BuildErrorException($"'{xlfPath}' for '{sourcePath}' does not exist. {HowToUpdate}");
-                }
-                catch (System.Xml.XmlException xmlEx)
-                {
-                    throw new BuildErrorException($"Unable to load file: {xmlEx.Message}")
-                    {
-                        RelatedFile = xlfPath
-                    };
-                }
-
-                bool updated = xlfDocument.Update(sourceDocument, sourceDocumentId);
-
-                if (!updated)
-                {
-                    continue; // no changes
-                }
-
-                if (!allowModification)
-                {
-                    throw new BuildErrorException($"'{xlfPath}' is out-of-date with '{sourcePath}'. {HowToUpdate}");
-                }
-
                 Directory.CreateDirectory(taskEnvironment.GetExecutionDirectory(
                     Path.GetDirectoryName(taskEnvironment.GetAbsolutePath(xlfPath))));
                 xlfDocument.Save(new FileInfo(taskEnvironment.GetOutputPath(xlfPath)));
-            }
-        }
+            });
     }
 }
