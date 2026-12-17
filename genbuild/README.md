@@ -525,31 +525,49 @@ audit or performance comparison.
 
 ## Clean-build performance and semantic equivalence (`sfx-src.proj`)
 
-Clean-build comparisons on the optimized standalone toolset (`sfx-src.proj`,
-5,320 actions, 500 compiler invocations, 3,229 published outputs) at 8 and 16
-jobs:
+Matched Release/net11.0/linux-x64 comparisons of the managed-libraries profile
+(`sfx-src.proj`: 5,322 actions, 500 compiler invocations, 3,229 published
+files) after the hosted-tool conversion. Seconds are medians of three
+alternating rounds, with the observed range for builds and totals:
 
-| Mode | Restore | Graph generation | Build/execution | Total | Repeat no-op |
-|---|---:|---:|---:|---:|---:|
-| Ordinary MSBuild `-m:8` | 27.6s | Included in Build | 677.5s | 705.0s | 41.6s |
-| Prototype, Ninja `-j8` | 34.1s | 165.2s | 287.0s | 486.2s | 1.2s |
-| Ordinary MSBuild `-m:16` | 24.9s | Included in Build | 564.7s | 589.6s | 34.3s |
-| Prototype, Ninja `-j16` | 34.1s | 165.2s | 202.1s | 401.3s | 1.2s |
+| Mode | Restore | Graph generation | Build/execution | Total | No-op | One-file edit |
+|---|---:|---:|---:|---:|---:|---:|
+| Ordinary MSBuild `-m:8` | 27.2 | Included in Build | 734.3 (672.8–808.1) | 761.6 (699.6–837.0) | 39.3 | 60.8 |
+| genbuild, BuildXL `/maxProc:8` | 33.1 | 160.8 | 259.7 (258.0–265.0) | 453.2 (452.6–475.4) | 9.8 | 22.6 |
+| genbuild, Ninja `-j8` | 33.2 | 161.1 | 248.1 (246.9–249.6) | 444.5 (438.7–445.2) | 0.2 | 13.7 |
+| Ordinary MSBuild `-m:16` | 22.9 | Included in Build | 569.3 (566.3–606.4) | 592.7 (589.3–629.3) | 33.1 | 57.3 |
+| genbuild, BuildXL `/maxProc:16` | 29.5 | 162.9 | 169.6 (168.6–175.1) | 361.1 (357.5–372.5) | 9.1 | 22.2 |
+| genbuild, Ninja `-j16` | 29.5 | 162.6 | 158.1 (155.9–169.6) | 349.7 (343.3–361.7) | 0.2 | 13.4 |
 
-These are single sequential shared-host, cold-product/warm-package-cache
-observations, not a statistical benchmark or developer-default compiler-server
-comparison. Both modes use matching compiler binaries, no compiler server and
-no node reuse. Ordinary Build uses all configured worker nodes (`1..8` and
-`1..16`); the prototype reaches 8 and 16 concurrent actions/compilers, while
-hardened graph generation uses one construction node.
+Every configuration starts from fresh output roots and, for BuildXL, an empty
+cache. All use the same frozen app, a byte-identical toolset copy for ordinary
+MSBuild, the same compilers, a warm private package cache, and no compiler
+server or node reuse. Restore and ordinary Build use `-m:N`; hardened graph
+generation uses one construction node. BuildXL uses its interposing sandbox
+(`/enableLinuxEBPFSandbox-`); Ninja runs without `--enforce-reads`. The host is
+a shared 32-CPU Linux machine, so the ordinary `-m:8` spread reflects external
+load; this is not a developer-default compiler-server comparison.
 
-Published path inventories match at 3,229 paths (`1,468` files byte-identical,
-including 100% of non-DLL/PDB files). Across all `1,487` published `.dll`
-assemblies, assembly identities, managed resources, user strings, RVA field
-bytes, assembly references and metadata table row counts match with zero
-differences, and normalizing metadata tokens and `/pathmap` file-local type
-checksums makes all method signatures, IL bodies, locals and exception regions
-match with zero differences.
+genbuild no-op and edit timings reuse the generated graph. Regenerating it
+takes 159 seconds for either backend, so a fresh-process no-op that reconstructs
+the graph is slower than ordinary MSBuild. The one-file edit adds a comment
+line to `ImmutableStack.cs`: BuildXL reruns 44 of 5,322 pips and Ninja runs
+44 steps. BuildXL's no-op hits the cache for all 5,322 pips: about 6 seconds
+are engine startup and spec evaluation before execution, and 2.7 seconds are
+cache checks.
+
+Published path inventories match at 3,229 paths in all runs. 1,468 files,
+including every non-DLL/PDB file, are byte-identical across all modes and
+output roots. The other 881 PDBs embed root-specific source paths, and their
+880 DLLs record PDB checksums, so these differ between any two output roots,
+including two ordinary ones.
+Assembly identities, references, metadata table row counts, user strings,
+manifest resources and every method's signature and IL body (normalizing C#
+file-local type-name hashes) match for all 880 DLLs between BuildXL and Ninja,
+across job counts and rounds, and between ordinary roots. Between ordinary and
+genbuild outputs, 876 match; the four `System.Security.Cryptography.dll` copies
+differ in raw IL, the file-local-type token case previously shown to match
+after normalizing metadata tokens.
 
 ## Linux read audit
 
