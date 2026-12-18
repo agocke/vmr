@@ -14,7 +14,7 @@ jobs:
   linux:
     name: Build genbuild (Linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,10 +29,17 @@ jobs:
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/genbuild-dotnet
 
-      - name: Install native build prerequisites
+      - name: Install native build and test prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential clang zlib1g-dev
+          sudo apt-get install -y --no-install-recommends build-essential clang ninja-build zlib1g-dev
+
+      - name: Install BuildXL
+        run: |
+          tools="$RUNNER_TEMP/genbuild-tools"
+          dotnet tool install agtest.bxl.tool --version 0.2.0-ci.15.bdab17d \
+            --tool-path "$tools" --source https://api.nuget.org/v3/index.json
+          echo "$tools" >> "$GITHUB_PATH"
 
       - name: Build the standalone app
         run: |
@@ -47,11 +54,25 @@ jobs:
           test -x "$app/toolset/action-host/MSBuild.ActionTaskClient"
           dotnet "$app/genbuild.dll" --help
 
-      - name: Upload build logs on failure
+      - name: Run genbuild smoke tests
+        run: |
+          # Stage the runtime-only host under the checkout so BuildXL can seal it.
+          runtime="$PWD/artifacts/obj/genbuild-ci-runtime"
+          mkdir -p "$runtime"
+          cp -a "$DOTNET_ROOT"/{dotnet,host,shared} "$runtime/"
+          test -z "$("$runtime/dotnet" --list-sdks)"
+          dotnet msbuild genbuild/tests/Smoke.proj -t:Test -nr:false \
+            "-p:GenBuildTestHost=$runtime/dotnet" \
+            '-bl:artifacts/log/genbuild/Release/smoke-{}.binlog'
+
+      - name: Upload build and smoke logs on failure
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: genbuild-linux-binlogs
-          path: artifacts/log/genbuild/Release/*.binlog
+          name: genbuild-linux-logs
+          path: |
+            artifacts/log/genbuild/Release/*.binlog
+            artifacts/obj/genbuild-smoke/**/*.binlog
+            artifacts/obj/genbuild-smoke/**/BuildXL.log
           if-no-files-found: ignore
           retention-days: 7
