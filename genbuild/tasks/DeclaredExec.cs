@@ -55,10 +55,22 @@ public sealed class DeclaredExec : Task
     /// <summary>Archived directory outputs, which only graph executors materialize.</summary>
     public ITaskItem[] DeclaredOutputTrees { get; set; } = [];
 
+    /// <summary>
+    /// Leave empty for the graph executor's normal sandbox, or use <c>none</c> to trust the declared
+    /// footprint without sandboxing this process. Ordinary MSBuild has no sandbox.
+    /// </summary>
+    public string Sandbox { get; set; } = "";
+
     public override bool Execute()
     {
         // Ordinary MSBuild runs tasks without IMultiThreadableTask in the project directory.
         string directory = Directory.GetCurrentDirectory();
+        if (Sandbox.Length != 0 && !Sandbox.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            Log.LogError("DeclaredExec Sandbox value '{0}' must be 'none' or empty.", Sandbox);
+            return false;
+        }
+
         if (DeclaredOutputTrees.Length != 0)
         {
             Log.LogError("DeclaredExec output trees require a graph executor; ordinary MSBuild does not materialize them.");

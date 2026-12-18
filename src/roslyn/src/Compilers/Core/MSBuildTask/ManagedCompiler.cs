@@ -53,6 +53,8 @@ namespace Microsoft.CodeAnalysis.BuildTasks
 
         private CancellationTokenSource? _sharedCompileCts;
 
+        internal string? DeclaredTaskTempDirectory { get; set; }
+
         internal abstract RequestLanguage Language { get; }
 
         public ManagedCompiler()
@@ -506,6 +508,12 @@ namespace Microsoft.CodeAnalysis.BuildTasks
 
         protected override int ExecuteTool(string pathToTool, string responseFileCommands, string commandLineCommands)
         {
+            if (DeclaredTaskTempDirectory is not null)
+            {
+                // The action client only needs compiler output and the final server status, not protocol traces.
+                return ExecuteTool(pathToTool, responseFileCommands, commandLineCommands, EmptyCompilerServerLogger.Instance);
+            }
+
             using var innerLogger = new CompilerServerLogger($"MSBuild {Process.GetCurrentProcess().Id}", TaskEnvironment.BuildEnvironment);
             var logger = new TaskCompilerServerLogger(Log, innerLogger);
             return ExecuteTool(pathToTool, responseFileCommands, commandLineCommands, logger);
@@ -528,7 +536,7 @@ namespace Microsoft.CodeAnalysis.BuildTasks
                 var requestId = getRequestId();
                 logger.Log($"Compilation request {requestId}, PathToTool={pathToTool}");
 
-                string? tempDirectory = TaskEnvironment.GetTempPath();
+                string? tempDirectory = DeclaredTaskTempDirectory ?? TaskEnvironment.GetTempPath();
 
                 if (!UseSharedCompilation ||
                     !UsingBuiltinTool ||
@@ -539,8 +547,11 @@ namespace Microsoft.CodeAnalysis.BuildTasks
                 }
 
                 _sharedCompileCts = new CancellationTokenSource();
-                logger.Log($"CommandLine = '{commandLineCommands}'");
-                logger.Log($"BuildResponseFile = '{responseFileCommands}'");
+                if (logger.IsLogging)
+                {
+                    logger.Log($"CommandLine = '{commandLineCommands}'");
+                    logger.Log($"BuildResponseFile = '{responseFileCommands}'");
+                }
 
                 var clientDirectory = Path.GetDirectoryName(PathToBuiltInTool);
                 if (clientDirectory is null || tempDirectory is null)
@@ -833,6 +844,10 @@ namespace Microsoft.CodeAnalysis.BuildTasks
             {
                 logger.LogError(message);
                 Log.LogError(message);
+            }
+            else if (DeclaredTaskTempDirectory is not null)
+            {
+                Log.LogMessage(message);
             }
             else
             {

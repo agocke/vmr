@@ -1346,7 +1346,17 @@ Copyright (c) .NET Foundation. All rights reserved.
       <Output TaskParameter="CompilerInputs" ItemName="_HardenedSatelliteCscInput" />
       <Output TaskParameter="CompilerOutputs" ItemName="_HardenedSatelliteCscOutput" />
     </FormatCsc>
-    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true'"
+    <Csc Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(UseSharedCompilation)' == 'true'"
+         Persistant="true"
+         NoConfig="true"
+         UseSharedCompilation="true"
+         DotNetHost="$(DOTNET_HOST_PATH)"
+         PreparedResponseFileCommands="$(_HardenedSatelliteCscResponse)"
+         ProjectName="$(MSBuildProjectName)"
+         TargetFramework="$(TargetFramework)"
+         DeclaredInputs="$(DOTNET_HOST_PATH);@(_CompilerToolInput);@(_HardenedSatelliteCscInput)"
+         DeclaredOutputs="@(_HardenedSatelliteCscOutput)" />
+    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(UseSharedCompilation)' != 'true'"
                   Executable="$(DOTNET_HOST_PATH)"
                   Arguments="exec;--roll-forward;Major;$([MSBuild]::NormalizePath('$(_BuildTasksDirectory)', 'bincore/csc.dll'));/noconfig"
                   ResponseFileCommands="$(_HardenedSatelliteCscResponse)"

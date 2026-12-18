@@ -36,10 +36,14 @@ the final `Analyzer` items are available, including package-target additions.
 Do not restore configured analyzer resolution or directory scans in compiler
 preparation. Explicit `AnalyzerDependency` authoring covers loose/generated files
 and package-adjacent files absent from the acquired inventory.
-Both primary and satellite `DeclaredExec` compiler calls consume `_CompilerToolInput`
-directly from the packaged Build catalog, not Restore snapshots.
-`FormatCsc` returns the response file during construction and the executor
-invokes the compiler directly, without task-host staging.
+Both [primary](../../../roslyn/src/Compilers/Core/MSBuildTask/Microsoft.CSharp.Core.targets)
+and [satellite](Microsoft.NET.Build.Tasks/targets/Microsoft.NET.Sdk.targets)
+C# calls consume `_CompilerToolInput` directly from the packaged Build catalog,
+not Restore snapshots. `FormatCsc` prepares the response and footprint during
+construction. With `UseSharedCompilation=true`, both call `Csc` with
+`Persistant="true"` and explicit declarations. The unsandboxed task host
+runs the normal compiler-server client. Otherwise use `DeclaredExec` for
+isolated compilation with the same response.
 SDK acquisition does not register compiler manifest capture; C# and VB consume
 the packaged catalog and acquired inventories directly.
 

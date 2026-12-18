@@ -271,10 +271,14 @@ must also be deterministic and independent of the physical checkout/CWD.
 Hardened C# and VB compilation use the zero-I/O
 [FormatCsc](../../../../roslyn/src/Compilers/Core/MSBuildTask/FormatCsc.cs)
 and [FormatVbc](../../../../roslyn/src/Compilers/Core/MSBuildTask/FormatVbc.cs)
-formatters, whose response files run through
-[DeclaredExec](../../../../../genbuild/tasks/DeclaredExec.cs),
-rather than annotating ordinary compiler server, IDE-host and tool-discovery
-execution path.
+formatters. VB and isolated C# pass the prepared response to
+[DeclaredExec](../../../../../genbuild/tasks/DeclaredExec.cs). With
+`UseSharedCompilation=true`, primary and satellite C# compilations pass
+that same response to `Csc` with `Persistant="true"` and explicit declarations.
+The [persistent task host](hardened-static-graph.md#persistent-tasks) runs
+the compiler client, not the compiler server. It is unsandboxed; the executor
+trusts the footprint and deterministic output contract. Do not use
+`DeclaredExec Sandbox="none"` to request task reuse.
 
 Build imports the pinned compiler/tool catalog from the packaged
 `CompilerInputs.props` (`CompilerInputsPath` can override its location).
@@ -301,8 +305,8 @@ Automatic path maps retain SourceLink's repository-root aliases; add a project f
 only when no existing root covers it. A more-specific project map would win
 Roslyn's longest-prefix lookup and break SourceLink. Cover generated sources and
 output directories too: CodeView records the PDB path in the PE. User `PathMap`
-does not replace this mandatory policy. The execution task enforces deterministic
-compilation and the prepared mappings after the formatted options.
+does not replace this mandatory policy. The formatter appends deterministic
+compilation and the prepared mappings after the other options.
 
 Declare analyzer/generator assemblies and their dependencies and trust their
 nominal contract to use compiler-provided inputs without additional I/O.
@@ -324,11 +328,10 @@ without recompilation; stale receipt-owned members are pruned. Do not adopt
 unowned files, follow symlinks or enumerate the tree during construction.
 An empty tree is still a real output. General directory inputs remain unsupported.
 
-The action uses an explicit compiler/runtime host and a controlled child
-environment, not server state, `LIB`, default response files or tool overrides.
-ToolTask provides cancellation, output diagnostics and private temporary response
-files for long argument lists. These are scratch files, not cached or declared
-product artifacts; preserving tool temp files is rejected. There is no
+The action uses an explicit compiler/runtime host and a controlled environment,
+not `LIB`, default response files or tool overrides. Persistent `Csc` uses the
+normal compiler-server protocol, cancellation, diagnostic reporting and
+command-line fallback. Server state must not affect output bytes. There is no
 task-local output caching.
 
 The initial profile supports managed assemblies, reference assemblies, portable

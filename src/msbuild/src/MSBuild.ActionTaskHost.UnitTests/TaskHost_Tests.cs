@@ -4,11 +4,14 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Resources;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Tasks;
 using Microsoft.Build.UnitTests;
@@ -21,6 +24,192 @@ namespace Microsoft.Build.ActionTaskHost.UnitTests;
 public sealed class TaskHost_Tests(ITestOutputHelper output)
 {
     private readonly ITestOutputHelper _output = output;
+
+    [LinuxOnlyFact]
+    public async Task WorkerIsolatesConcurrentRequestsInOneUnsandboxedProcess()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        using WorkerClient client = new(env);
+
+        async Task<JsonElement> Submit(string marker)
+        {
+            string directory = env.CreateFolder().Path;
+            File.WriteAllText(Path.Combine(directory, "input.txt"), marker);
+            Dictionary<string, object?> parameters = CapturedProbeParameters();
+            parameters["Rendezvous"] = CapturedParameter("true", null);
+            parameters["Value"] = CapturedParameter(marker, null);
+            object input = CapturedParameter("input.txt", [CapturedItem("input.txt")]);
+            parameters["InputFile"] = parameters["TypedInput"] = parameters["DeclaredInputs"] = input;
+            parameters["Items"] = input;
+            parameters["CaptureFullPath"] = CapturedParameter("true", null);
+            string manifest = WriteInvocation(directory, typeof(ManifestProbeTask), parameters,
+                new() { ["ACTION_HOST_EXPLICIT"] = marker, ["TMPDIR"] = directory }, version: 2);
+
+            string log = await Task.Run(() => client.Request(manifest));
+
+            log.Trim().ShouldBe(marker);
+            JsonElement result = ReadProbe(directory);
+            result.GetProperty("sandboxed").GetBoolean().ShouldBeFalse();
+            string inputPath = Path.Combine(directory, "input.txt");
+            result.GetProperty("inputPath").GetString().ShouldBe(inputPath);
+            result.GetProperty("typedInput").GetString().ShouldBe(inputPath);
+            result.GetProperty("items")[0].GetProperty("fullPath").GetString().ShouldBe(inputPath);
+            result.GetProperty("inputContents").GetString().ShouldBe(marker);
+            result.GetProperty("outputPath").GetString().ShouldBe(Path.Combine(directory, "probe.json"));
+            result.GetProperty("projectDirectory").GetString().ShouldBe(directory);
+            result.GetProperty("logicalEnvironment").GetString().ShouldBe(marker);
+            result.GetProperty("explicitEnvironment").ValueKind.ShouldBe(JsonValueKind.Null);
+            result.GetProperty("workingDirectory").GetString().ShouldBe("/");
+            Directory.Exists(result.GetProperty("scratch").GetString()).ShouldBeFalse();
+            return result;
+        }
+
+        JsonElement[] pair = await Task.WhenAll(Submit("left"), Submit("right"));
+        int pid = pair[0].GetProperty("processId").GetInt32();
+        pair[1].GetProperty("processId").GetInt32().ShouldBe(pid);
+        pair[1].GetProperty("scratch").GetString().ShouldNotBe(pair[0].GetProperty("scratch").GetString());
+
+        string next = env.CreateFolder().Path;
+        client.Request(WriteInvocation(next, typeof(ManifestProbeTask), ProbeParameters()));
+        JsonElement fresh = ReadProbe(next);
+        fresh.GetProperty("processId").GetInt32().ShouldBe(pid);
+        fresh.GetProperty("value").GetString().ShouldBe("default");
+        fresh.GetProperty("logicalEnvironment").ValueKind.ShouldBe(JsonValueKind.Null);
+    }
+
+    [LinuxOnlyTheory]
+    [InlineData(typeof(GraphParameterTask), "MSBuildMultiThreadableTask")]
+    [InlineData(typeof(UnmigratedTask), "IMultiThreadableTask")]
+    [InlineData(typeof(MSBuild), "no DeclaredIO contract")]
+    public void WorkerRejectsIncompatibleTask(Type task, string error)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        using WorkerClient client = new(env);
+        string directory = env.CreateFolder().Path;
+        string manifest = WriteInvocation(directory, task, ProbeParameters());
+
+        client.Request(manifest, expectSuccess: false).ShouldContain(error);
+        File.Exists(Path.Combine(directory, "probe.json")).ShouldBeFalse();
+    }
+
+    [LinuxOnlyFact]
+    public void WorkerRejectsMismatchedTaskAssembly()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        using WorkerClient client = new(env);
+        string directory = env.CreateFolder().Path;
+        string manifest = WriteInvocation(directory, typeof(ManifestProbeTask), ProbeParameters());
+        JsonNode invocation = JsonNode.Parse(File.ReadAllText(manifest))!;
+        invocation["taskAssembly"] = typeof(WriteLinesToFile).Assembly.Location;
+        File.WriteAllText(manifest, invocation.ToJsonString());
+
+        string log = client.Request(manifest, expectSuccess: false);
+        log.ShouldContain(manifest);
+        log.ShouldContain(typeof(WriteLinesToFile).Assembly.Location);
+        log.ShouldContain(typeof(ManifestProbeTask).Assembly.Location);
+        File.Exists(Path.Combine(directory, "probe.json")).ShouldBeFalse();
+    }
+
+    [LinuxOnlyTheory]
+    [InlineData("Fail", "returned false")]
+    [InlineData("LogError", "probe-error")]
+    [InlineData("Throw", "probe-exception")]
+    [InlineData("Missing", "missing or is not a regular file")]
+    public void WorkerRollsBackIncompleteOutputs(string failure, string error)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        using WorkerClient client = new(env);
+        int pid = client.Probe();
+        string directory = env.CreateFolder().Path;
+        string previous = env.CreateFile(Path.Combine(directory, "probe.json"), "previous output").Path;
+        Dictionary<string, object?> parameters = ProbeParameters();
+        if (failure == "Missing")
+        {
+            // A stale output must not satisfy the declaration, nor may the newly written sibling survive.
+            parameters["File"] = "partial.json";
+            parameters["DeclaredOutputs"] = new[] { "partial.json", "probe.json" };
+        }
+        else
+        {
+            parameters[failure] = true;
+        }
+        string manifest = WriteInvocation(directory, typeof(ManifestProbeTask), parameters);
+
+        client.Request(manifest, expectSuccess: false).ShouldContain(error);
+
+        File.ReadAllText(previous).ShouldBe("previous output");
+        client.Request(WriteInvocation(directory, typeof(ManifestProbeTask), ProbeParameters()));
+        ReadProbe(directory).GetProperty("processId").GetInt32().ShouldBe(pid);
+        Directory.GetFiles(directory).ShouldBe([previous, manifest], ignoreOrder: true);
+    }
+
+    [LinuxOnlyFact]
+    public async Task WorkerCancelsDisconnectedRequestAndRestoresOutputs()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        using WorkerClient client = new(env);
+        int pid = client.Probe();
+        string directory = env.CreateFolder().Path;
+        string previous = env.CreateFile(Path.Combine(directory, "probe.json"), "previous output").Path;
+        Dictionary<string, object?> parameters = ProbeParameters();
+        parameters["WaitForCancellation"] = true;
+
+        using Process request = client.StartRequest(WriteInvocation(directory, typeof(ManifestProbeTask), parameters));
+        try
+        {
+            string? ready = await request.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            ready.ShouldBe("waiting for cancellation");
+            ReadProbe(directory).GetProperty("processId").GetInt32().ShouldBe(pid);
+        }
+        finally
+        {
+            if (!request.HasExited)
+            {
+                request.Kill();
+            }
+            await request.WaitForExitAsync();
+        }
+
+        SpinWait.SpinUntil(() => File.ReadAllText(previous) == "previous output", TimeSpan.FromSeconds(5)).ShouldBeTrue();
+        client.Probe().ShouldBe(pid);
+    }
+
+    [LinuxOnlyFact]
+    public void WorkerReuseTracksDependencyContents()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        using WorkerClient client = new(env);
+        string dependency = env.CreateFile("dependency.dll", "one").Path;
+        DateTime stamp = File.GetLastWriteTimeUtc(dependency);
+        int original = client.Probe(dependency);
+        client.Probe(dependency).ShouldBe(original);
+        client.Probe(env.CreateFile("other.dll", "one").Path).ShouldNotBe(original);
+
+        File.WriteAllText(dependency, "two");
+        File.SetLastWriteTimeUtc(dependency, stamp);
+
+        client.Probe(dependency).ShouldNotBe(original);
+    }
+
+    [LinuxOnlyFact]
+    public void WorkerShutdownIsScopedAndAllowsRestart()
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        using WorkerClient client = new(env);
+        using WorkerClient other = new(env);
+        string dependency = env.CreateFile("tool.dll", "tool").Path;
+        int pid = client.Probe();
+        int second = client.Probe(dependency);
+        second.ShouldNotBe(pid);
+        int otherPid = other.Probe();
+        otherPid.ShouldNotBe(pid);
+
+        client.Shutdown();
+
+        other.Probe().ShouldBe(otherPid);
+        client.Probe().ShouldNotBe(pid);
+        client.Probe(dependency).ShouldNotBe(second);
+    }
 
     [LinuxOnlyTheory]
     [InlineData("private", true)]
@@ -748,6 +937,65 @@ public sealed class TaskHost_Tests(ITestOutputHelper output)
         log.ShouldContain(expectedDiagnostic);
     }
 
+    private static JsonElement ReadProbe(string directory)
+        => JsonElement.Parse(File.ReadAllText(Path.Combine(directory, "probe.json")));
+
+    private sealed class WorkerClient(TestEnvironment env) : IDisposable
+    {
+        private static readonly string s_host = Path.Combine(AppContext.BaseDirectory, "MSBuild.ActionTaskHost.dll");
+        private readonly string _client = CopyClient(env.CreateFolder().Path);
+
+        private static string CopyClient(string directory)
+        {
+            // --shutdown is scoped to the client's base directory. Never invoke it from shared build output.
+            foreach (string file in new[] { s_host, Path.ChangeExtension(s_host, ".runtimeconfig.json"),
+                Path.ChangeExtension(s_host, ".deps.json"), typeof(ITask).Assembly.Location, typeof(Utilities.Task).Assembly.Location })
+            {
+                File.Copy(file, Path.Combine(directory, Path.GetFileName(file)));
+            }
+            return Path.Combine(directory, Path.GetFileName(s_host));
+        }
+
+        public int Probe(string? dependency = null)
+        {
+            string directory = env.CreateFolder().Path;
+            Request(WriteInvocation(directory, typeof(ManifestProbeTask), ProbeParameters()), dependency: dependency);
+            return ReadProbe(directory).GetProperty("processId").GetInt32();
+        }
+
+        private static string RequestArguments(string manifest)
+            => $"--request \"{manifest}\" \"{RunnerUtilities.BootstrapDotnetHostPath}\" \"{s_host}\" \"{typeof(ManifestProbeTask).Assembly.Location}\"";
+
+        public string Request(string manifest, bool expectSuccess = true, string? dependency = null)
+            => Run(RequestArguments(manifest) + (dependency is null ? "" : $" \"{dependency}\""), expectSuccess);
+
+        public Process StartRequest(string manifest)
+        {
+            ProcessStartInfo start = new(RunnerUtilities.BootstrapDotnetHostPath, $"\"{_client}\" {RequestArguments(manifest)}")
+            {
+                RedirectStandardOutput = true,
+            };
+            foreach ((string key, string value) in RunnerUtilities.GetBootstrapMSBuildEnvironmentVariables())
+            {
+                start.Environment[key] = value;
+            }
+            return Process.Start(start)!;
+        }
+
+        public void Shutdown() => Run("--shutdown", true);
+
+        public void Dispose() => Shutdown();
+
+        private string Run(string arguments, bool expectSuccess)
+        {
+            string log = RunnerUtilities.RunProcessAndGetOutput(RunnerUtilities.BootstrapDotnetHostPath,
+                $"\"{_client}\" {arguments}", out bool succeeded, attachProcessId: false,
+                environmentVariables: RunnerUtilities.GetBootstrapMSBuildEnvironmentVariables());
+            succeeded.ShouldBe(expectSuccess, log);
+            return log;
+        }
+    }
+
     private static Dictionary<string, object?> ProbeParameters() => new()
     {
         ["File"] = "probe.json",
@@ -825,9 +1073,12 @@ public enum ProbeMode
 }
 
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
-public sealed class ManifestProbeTask : Utilities.Task, IMultiThreadableTask
+[MSBuildMultiThreadableTask]
+public sealed class ManifestProbeTask : Utilities.Task, IMultiThreadableTask, ICancelableTask
 {
+    private static readonly Barrier s_pair = new(2);
     private readonly string? _constructorTemporaryDirectory = Environment.GetEnvironmentVariable("TMPDIR");
+    private volatile bool _cancelled;
 
     public ManifestProbeTask()
     {
@@ -836,6 +1087,8 @@ public sealed class ManifestProbeTask : Utilities.Task, IMultiThreadableTask
     public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
 
     public string InputFile { get; set; } = string.Empty;
+
+    public FileInfo? TypedInput { get; set; }
 
     public bool CaptureFullPath { get; set; }
 
@@ -875,6 +1128,12 @@ public sealed class ManifestProbeTask : Utilities.Task, IMultiThreadableTask
 
     public bool ProduceOutput { get; set; } = true;
 
+    public bool Rendezvous { get; set; }
+
+    public bool WaitForCancellation { get; set; }
+
+    public void Cancel() => _cancelled = true;
+
     public override bool Execute()
     {
         ArgumentNullException.ThrowIfNull(File);
@@ -886,6 +1145,18 @@ public sealed class ManifestProbeTask : Utilities.Task, IMultiThreadableTask
         if (NestedBuild)
         {
             return BuildEngine.BuildProjectFile("child.proj", [], new Hashtable(), new Hashtable());
+        }
+
+        if (Rendezvous)
+        {
+            // Both requests must be executing in the same worker before either can read back its scratch file.
+            string path = Path.Combine(TaskEnvironment.GetEnvironmentVariable("TMPDIR")!, "marker");
+            System.IO.File.WriteAllText(path, Value);
+            if (!s_pair.SignalAndWait(TimeSpan.FromSeconds(15)))
+            {
+                throw new TimeoutException("The concurrent request did not reach the worker.");
+            }
+            Log.LogMessage(MessageImportance.High, "{0}", System.IO.File.ReadAllText(path));
         }
 
         if (ProduceOutput)
@@ -907,6 +1178,9 @@ public sealed class ManifestProbeTask : Utilities.Task, IMultiThreadableTask
                 requiredItems = RequiredItems.Select(item => item.ItemSpec).ToArray(),
                 declaredInputs = DeclaredInputs.Select(item => item.ItemSpec).ToArray(),
                 declaredOutputs = DeclaredOutputs.Select(item => item.ItemSpec).ToArray(),
+                sandboxed = TaskEnvironment.IsSandboxed,
+                logicalEnvironment = TaskEnvironment.GetEnvironmentVariable("ACTION_HOST_EXPLICIT"),
+                scratch = TaskEnvironment.GetEnvironmentVariable("TMPDIR"),
                 projectDirectory = TaskEnvironment.ProjectDirectory.Value,
                 workingDirectory = Environment.CurrentDirectory,
                 constructorTemporaryDirectory = _constructorTemporaryDirectory,
@@ -916,6 +1190,7 @@ public sealed class ManifestProbeTask : Utilities.Task, IMultiThreadableTask
                 ambientBrokerVariable = Environment.GetEnvironmentVariable("MSBUILD_ACTION_BROKER_SOCKET"),
                 outputPath = TaskEnvironment.GetOutputPath(File.ItemSpec).Value,
                 logicalInput = InputFile.Length == 0 ? null : TaskEnvironment.GetAbsolutePath(InputFile).Value,
+                typedInput = TypedInput?.FullName,
                 inputPath = InputFile.Length == 0 ? null : TaskEnvironment.GetInputPath(InputFile).Value,
                 inputContents = InputFile.Length == 0 ? null : System.IO.File.ReadAllText(TaskEnvironment.GetInputPath(InputFile)),
                 explicitEnvironment = Environment.GetEnvironmentVariable("ACTION_HOST_EXPLICIT"),
@@ -923,6 +1198,13 @@ public sealed class ManifestProbeTask : Utilities.Task, IMultiThreadableTask
                 engineLoaded = AppDomain.CurrentDomain.GetAssemblies().Any(assembly => assembly.GetName().Name == "Microsoft.Build"),
                 processId = Environment.ProcessId,
             }));
+        }
+
+        if (WaitForCancellation)
+        {
+            // Return true even when cancelled: the worker must still roll back this request.
+            Log.LogMessage(MessageImportance.High, "waiting for cancellation");
+            SpinWait.SpinUntil(() => _cancelled, TimeSpan.FromSeconds(15));
         }
 
         if (LogError)
@@ -935,6 +1217,7 @@ public sealed class ManifestProbeTask : Utilities.Task, IMultiThreadableTask
 }
 
 [MSBuildDeclaredIOTask]
+[MSBuildMultiThreadableTask]
 public sealed class UnmigratedTask : Utilities.Task
 {
     public UnmigratedTask() => throw new InvalidOperationException("unmigrated-constructor-executed");

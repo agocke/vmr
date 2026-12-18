@@ -60,6 +60,110 @@ public sealed class ActionGraph_Tests(ITestOutputHelper output)
     }
 
     [LinuxOnlyTheory]
+    [InlineData("build.ninja")]
+    [InlineData("config.dsc")]
+    public void PersistantSelectsTheManagedClientWithoutBecomingATaskParameter(string filename)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string directory = env.CreateFolder().Path;
+        string project = Path.Combine(directory, "build.proj");
+        string graph = Path.Combine(directory, filename);
+        string task = env.CreateFile(Path.Combine(directory, "task.dll"), "not loaded during construction").Path;
+        string dependency = env.CreateFile(Path.ChangeExtension(task, ".deps.json"), "{}").Path;
+        File.WriteAllText(project, """
+            <Project>
+              <UsingTask TaskName="Example.Transform" AssemblyFile="task.dll" />
+              <Target Name="Build">
+                <Transform Persistant="true" DeclaredInputs="" DeclaredOutputs="first.txt" />
+                <Transform Persistant="$(Reuse)" DeclaredInputs="first.txt" DeclaredOutputs="second.txt" />
+              </Target>
+            </Project>
+            """);
+
+        Generate(project, graph, out string log, "-p:Reuse=false").ShouldBeTrue(log);
+
+        string[] manifests = Directory.GetFiles(graph + ".actions", "*.json").Order().ToArray();
+        manifests.Length.ShouldBe(2);
+        foreach (string manifest in manifests)
+        {
+            using JsonDocument invocation = JsonDocument.Parse(File.ReadAllBytes(manifest));
+            invocation.RootElement.GetProperty("version").GetInt32().ShouldBe(2);
+            invocation.RootElement.GetProperty("parameters").EnumerateObject().Select(p => p.Name)
+                .ShouldBe(["DeclaredInputs", "DeclaredOutputs"], ignoreOrder: true);
+        }
+
+        string dotnet = RunnerUtilities.BootstrapDotnetHostPath;
+        if (filename == "config.dsc")
+        {
+            string[] pips = File.ReadAllText(Path.Combine(graph + ".actions", "graph.dsc")).Split("const a");
+            pips[1].ShouldContain("tool: shell");
+            pips[1].ShouldContain($"""MSBuild.ActionTaskHost.dll"), Cmd.argument("--request"), Cmd.argument("{manifests[0]}"), Cmd.argument("{dotnet}")""");
+            pips[1].ShouldContain($"""MSBuild.ActionTaskHost.dll"), Cmd.argument("{task}")""");
+            pips[1].ShouldContain($"""Cmd.argument("{dependency}")""");
+            pips[1].ShouldContain("""childProcessesToBreakawayFromSandbox: [PathAtom.create("dotnet")], trustStaticallyDeclaredAccesses: true""");
+            pips[1].ShouldNotContain("--direct-publication");
+            pips[2].ShouldContain($"""Cmd.argument("--invocation"), Cmd.argument("{manifests[1]}"), Cmd.argument("--direct-publication")""");
+            pips[2].ShouldContain($"a0.getOutputFile(p`{Path.Combine(directory, "first.txt")}`)");
+            pips[2].ShouldNotContain("unsafe");
+        }
+        else
+        {
+            string[] commands = File.ReadAllLines(graph).Where(line => line.StartsWith("  command = ", StringComparison.Ordinal)).ToArray();
+            commands[0].ShouldStartWith($"  command = env -i -- '{dotnet}' ");
+            commands[0].ShouldContain($"MSBuild.ActionTaskHost.dll' '--request' '{manifests[0]}' '{dotnet}' ");
+            commands[0].ShouldContain($"MSBuild.ActionTaskHost.dll' '{task}'");
+            commands[0].ShouldContain($"'{dependency}'");
+            commands[0].ShouldNotContain("--direct-publication");
+            commands[1].ShouldEndWith($"MSBuild.ActionTaskHost.dll' --invocation '{manifests[1]}'");
+        }
+    }
+
+    [LinuxOnlyTheory]
+    [InlineData("value", "Persistant value 'yes'")]
+    [InlineData("construction", "Persistant on a construction-time task")]
+    [InlineData("input-only", "a file-I/O action without outputs")]
+    [InlineData("exec", "Persistant on DeclaredExec")]
+    [InlineData("hosted", "Persistant on DeclaredExec or a hosted tool")]
+    [InlineData("factory", "Persistant on DeclaredExec or a hosted tool")]
+    [InlineData("sandbox", "Persistant with enforced reads")]
+    [InlineData("project-client", "MSBuildActionTaskClient set inside a project")]
+    [InlineData("relative-client", "missing or nonabsolute MSBuildActionTaskClient")]
+    [InlineData("missing-client", "missing or nonabsolute MSBuildActionTaskClient")]
+    public void RejectsInvalidPersistantBeforePublishingGraph(string kind, string error)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string directory = env.CreateFolder().Path;
+        string project = Path.Combine(directory, "build.proj");
+        string graph = Path.Combine(directory, "build.ninja");
+        string name = kind == "exec" ? "GenBuild.Tasks.DeclaredExec" : nameof(GraphValueTask);
+        XElement registration = new("UsingTask", new XAttribute("TaskName", name),
+            new XAttribute("AssemblyFile", typeof(GraphValueTask).Assembly.Location),
+            kind == "factory" ? new XAttribute("TaskFactory", "HostedTool") : null);
+        XElement task = new(name, new XAttribute("Persistant", kind == "value" ? "yes" : "true"),
+            new XAttribute("DeclaredInputs", kind is "exec" or "input-only" ? "/bin/sh" : ""),
+            new XAttribute("DeclaredOutputs", kind is "construction" or "input-only" ? "" : "out.txt"),
+            kind == "exec" ? new XAttribute("Executable", "/bin/sh") : null,
+            kind == "hosted" ? new XAttribute("DeclaredTool", "hosted") : null);
+        File.WriteAllText(project, new XElement("Project",
+            kind == "project-client" ? new XElement("PropertyGroup", new XElement("MSBuildActionTaskClient", "/bin/true")) : null,
+            registration,
+            new XElement("Target", new XAttribute("Name", "Build"), task)).ToString());
+        string arguments = kind switch
+        {
+            "sandbox" => $"-p:MSBuildActionSandboxLauncher=/bin/true -p:MSBuildActionSandboxReadFiles=\"{project}\" -p:MSBuildActionEnvironment=TMPDIR",
+            "relative-client" => "-p:MSBuildActionTaskClient=build.proj",
+            "missing-client" => $"-p:MSBuildActionTaskClient=\"{Path.Combine(directory, "missing")}\"",
+            _ => "",
+        };
+
+        Generate(project, graph, out string log, arguments, new() { ["TMPDIR"] = directory }).ShouldBeFalse(log);
+
+        log.ShouldContain(error);
+        File.Exists(graph).ShouldBeFalse();
+        Directory.Exists(graph + ".actions").ShouldBeFalse();
+    }
+
+    [LinuxOnlyTheory]
     [InlineData("config.dsc")]
     [InlineData("build.ninja")]
     public void DeclaredExecLowersWithoutLoadingItsImplementation(string filename)
@@ -144,6 +248,7 @@ public sealed class ActionGraph_Tests(ITestOutputHelper output)
     [InlineData("GenBuild.Tasks.DeclaredExec", """<DeclaredExec Executable="sh" DeclaredInputs="/bin/sh" DeclaredOutputs="out.txt" />""", "nonabsolute DeclaredExec executable 'sh'")]
     [InlineData("GenBuild.Tasks.DeclaredExec", """<DeclaredExec Executable="/bin/sh" EnvironmentVariables="TMPDIR=/tmp" DeclaredInputs="/bin/sh" DeclaredOutputs="out.txt" />""", "'TMPDIR' supplied by the executor")]
     [InlineData("GenBuild.Tasks.DeclaredExec", """<DeclaredExec Executable="/bin/sh" DeclaredInputs="" DeclaredOutputs="" />""", "DeclaredExec without DeclaredOutputs")]
+    [InlineData("GenBuild.Tasks.DeclaredExec", """<DeclaredExec Executable="/bin/sh" Sandbox="false" DeclaredInputs="/bin/sh" DeclaredOutputs="out.txt" />""", "DeclaredExec Sandbox value 'false'")]
     [InlineData("DeclaredExec", """<DeclaredExec Executable="/bin/sh" DeclaredInputs="/bin/sh" DeclaredOutputs="out.txt" />""", "registered by its short name")]
     public void RejectsInvalidDeclaredExecBeforePublishingGraph(string registration, string task, string error)
     {
@@ -164,6 +269,68 @@ public sealed class ActionGraph_Tests(ITestOutputHelper output)
 
         log.ShouldContain(error);
         File.Exists(graph).ShouldBeFalse();
+    }
+
+    [LinuxOnlyTheory]
+    [InlineData("config.dsc")]
+    [InlineData("build.ninja")]
+    public void DeclaredExecSandboxNoneOptsOutOnlyForThatInvocation(string filename)
+    {
+        using TestEnvironment env = TestEnvironment.Create(_output);
+        string directory = env.CreateFolder().Path;
+        string project = Path.Combine(directory, "build.proj");
+        string graph = Path.Combine(directory, filename);
+        string image = env.CreateFile(Path.Combine(directory, "image.txt"), "explicit execution image").Path;
+        // The unsandboxed action also writes an undeclared file, which BuildXL rejects inside its sandbox.
+        File.WriteAllText(project, """
+            <Project>
+              <UsingTask TaskName="GenBuild.Tasks.DeclaredExec" AssemblyFile="GenBuild.Tasks.dll" />
+              <Target Name="Build">
+                <DeclaredExec Executable="/bin/sh" Arguments="-c;echo sandboxed &gt; out/sandboxed.txt"
+                              DeclaredInputs="/bin/sh" DeclaredOutputs="out/sandboxed.txt" />
+                <DeclaredExec Executable="/bin/sh" Arguments="-c;echo unsandboxed &gt; out/unsandboxed.txt%3B echo undeclared &gt; out/undeclared.txt"
+                              DeclaredInputs="/bin/sh" DeclaredOutputs="out/unsandboxed.txt" Sandbox="none" />
+              </Target>
+            </Project>
+            """);
+        bool buildXL = filename == "config.dsc";
+        string arguments = buildXL ? "" : $"-p:MSBuildActionSandboxLauncher=/bin/true -p:MSBuildActionSandboxReadFiles=\"{image}\""
+            + " -p:MSBuildActionEnvironment=TMPDIR";
+
+        Generate(project, graph, out string log, arguments, new() { ["TMPDIR"] = directory }).ShouldBeTrue(log);
+
+        if (buildXL)
+        {
+            string[] pips = File.ReadAllText(Path.Combine(graph + ".actions", "graph.dsc"))
+                .Split("const a", StringSplitOptions.None);
+            pips.Length.ShouldBe(3);
+            pips[1].ShouldContain("dependencies: [runtime, ");
+            pips[1].ShouldContain("tempDirectory: ");
+            pips[1].ShouldNotContain("unsafe");
+            pips[2].ShouldContain("tool: shell");
+            pips[2].ShouldContain("""arguments: [Cmd.argument("-c"), Cmd.argument("\"$@\"; exit $?"), Cmd.argument("sh"), Cmd.argument("/bin/sh"), Cmd.argument("-c")""");
+            pips[2].ShouldContain("""unsafe: {childProcessesToBreakawayFromSandbox: [PathAtom.create("sh")], trustStaticallyDeclaredAccesses: true}""");
+            pips[2].ShouldNotContain("runtime");
+            pips[2].ShouldNotContain("tempDirectory");
+
+            log = RunnerUtilities.RunProcessAndGetOutput("bxl",
+                $"/c:\"{graph}\" /server- /enableLinuxEBPFSandbox- /logOutput:FullOutputOnError",
+                out bool success, outputHelper: _output);
+            success.ShouldBeTrue(log);
+            File.ReadAllText(Path.Combine(directory, "out", "sandboxed.txt")).ShouldBe("sandboxed\n");
+            File.ReadAllText(Path.Combine(directory, "out", "unsandboxed.txt")).ShouldBe("unsandboxed\n");
+            File.ReadAllText(Path.Combine(directory, "out", "undeclared.txt")).ShouldBe("undeclared\n");
+        }
+        else
+        {
+            string[] commands = File.ReadAllLines(graph).Where(line => line.StartsWith("  command = ", StringComparison.Ordinal)
+                && line.Contains("/bin/sh", StringComparison.Ordinal)).ToArray();
+            commands.Length.ShouldBe(2);
+            commands.Single(line => line.Contains("sandboxed.txt'", StringComparison.Ordinal) && !line.Contains("unsandboxed", StringComparison.Ordinal))
+                .ShouldContain("'/bin/true' --policy ");
+            commands.Single(line => line.Contains("unsandboxed.txt", StringComparison.Ordinal)).ShouldNotContain("--policy");
+            Directory.GetFiles(graph + ".actions", "*.landlock").Length.ShouldBe(1);
+        }
     }
 
     [LinuxOnlyFact]

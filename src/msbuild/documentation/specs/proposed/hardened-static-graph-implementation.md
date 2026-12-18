@@ -158,8 +158,9 @@ represented as having flowed from the component repositories.
 - [x] Exercise the packaged app with a runtime-only host, without an installed SDK.
 
 `genbuild/genbuild.proj` defaults to Release and builds into
-`artifacts/bin/genbuild/Release`. This includes the source-built compiler, tasks,
-and action host; use `-p:Configuration=Debug` explicitly for debugging. It does not
+`artifacts/bin/genbuild/Release`. This includes the source-built compilers,
+compiler server, tasks, action host and, on Unix, a host-RID Native AOT task
+client. Use `-p:Configuration=Debug` explicitly for debugging. It does not
 build SDK redist, templates, workloads, the SDK CLI driver, or a runtime. With
 MSBuild's pinned .NET 11 SDK on `PATH`, build from `src/msbuild`:
 
@@ -271,6 +272,24 @@ The host receives a concrete versioned invocation, not MSBuild expressions or
 serialized engine state. It validates the invocation, then creates declared
 output-file parents before executing. Parent creation is scaffolding, not an
 owned directory artifact or a success stamp. Collisions fail without deletion.
+
+### Persistent task execution
+
+- [x] Select a reusable action host with `Persistant="true"` on execution-phase
+  DeclaredIO tasks. Keep `DeclaredExec Sandbox="none"` independent of reuse.
+- [x] Dispatch one independently scheduled action per invocation through the
+  [Native AOT client](../../../src/MSBuild.ActionTaskHost/TaskClient.cs).
+  The client starts or connects to a compatible worker without a running
+  graph generator. The [worker](../../../src/MSBuild.ActionTaskHost/TaskWorker.cs)
+  loads the task assembly and binds the existing version 2 invocation.
+- [x] Reuse loaded code, not task instances. Give each request a private
+  `TaskEnvironment`, project directory, scratch, diagnostics and cancellation.
+  Workers are unsandboxed; enforced reads require an isolated execution path.
+- [x] Run `Csc` in the worker as the normal client of a separate `VBCSCompiler`
+  server for shared primary and satellite compilations.
+
+See the [persistent task contract](hardened-static-graph.md#persistent-tasks)
+for admission, tool identity and lifetime.
 
 ## 2. Unify construction-time tasks under Declared-IO
 
@@ -420,9 +439,10 @@ provider versions, metadata validation, stale replacement, and independent error
 
 ### Deterministic compiler actions
 
-- [x] Compose pure `FormatCsc` with an independent `DeclaredExec` process, reusing option
-  formatting without ordinary Csc's server, IDE host, or discovery paths.
-- [x] Compose pure `FormatVbc` with the same executor and shared footprint/path-map
+- [x] Compose pure `FormatCsc` with persistent `Csc` for shared compilation
+  or direct `DeclaredExec` for isolation. Both use the same deterministic
+  response, without an IDE host or tool discovery.
+- [x] Compose pure `FormatVbc` with `DeclaredExec` and the shared footprint/path-map
   helper; retain VB options, explicit runtime inputs and VB resource naming.
 - [x] Import the packaged compiler/tool catalog directly and select analyzer
   companions from acquired package/framework inventories during graph construction,
@@ -432,8 +452,8 @@ provider versions, metadata validation, stale replacement, and independent error
   with SourceLink, covering project, generated-source, and output paths.
 - [x] Declare analyzers/generators, dependencies, configs, and additional files;
   run real generators without an audit allowlist or opt-in gate.
-- [x] Retain ToolTask diagnostics, cancellation, and private response-file scratch;
-  use a controlled compiler environment and no server or task-local output cache.
+- [x] Retain ToolTask diagnostics and cancellation in the worker; use a
+  controlled compiler environment and no task-local output cache.
 - [x] Prove relocated PE/reference-assembly/portable-PDB byte equality and inspect
   PDB documents, CodeView paths, and `CallerFilePath`; cover embedded debug info.
 
@@ -583,9 +603,9 @@ metadata confinement, adversarial boundary or performance comparison is claimed.
   document parity, deterministic archive bytes, no-work rebuilds and failed
   compilation preserving published source bytes/timestamps.
 
-This is the single-tree `DeclaredExec` profile, not general directory support,
-construction-time enumeration or generated-item discovery. Publication updates
-individual files atomically, not the whole tree in one transaction. The receipt
+This is the single-tree `DeclaredExec` or persistent `Csc` profile, not general
+directory support, construction-time enumeration or generated-item discovery.
+Publication updates individual files atomically, not the whole tree in one transaction. The receipt
 is required to authorize replacement/deletion of existing files. Ninja-created
 empty parent directories are scaffolding, not ownership of arbitrary files.
 
@@ -1336,7 +1356,8 @@ The action declares the parent DLL input and generated C# output, composing the
 existing `GetAssemblyAttributes` and `WriteCodeFragment` implementations without
 reading the DLL during construction. Authored attributes precede parent-derived
 attributes and the culture attribute, exactly as in the ordinary target.
-`FormatCsc` and `DeclaredExec` consume that known source and the culture's resources;
+`FormatCsc` prepares persistent `Csc` or direct `DeclaredExec` with that known
+source and the culture's resources;
 separate per-culture compiler items avoid contaminating main compilation.
 Declared `CopyFiles` actions publish the satellites. Ordinary extraction,
 compilation and copy paths retain their existing behavior.

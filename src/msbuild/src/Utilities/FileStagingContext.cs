@@ -252,7 +252,7 @@ internal sealed class FileStagingContext
         }
     }
 
-    private static void RejectLinks(string path, string stop)
+    internal static void RejectLinks(string path, string stop)
     {
         for (string? current = path; current is not null; current = Path.GetDirectoryName(current))
         {

@@ -3,6 +3,9 @@
 <Project ToolsVersion="14.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="Microsoft.Managed.Core.targets"/>
   <UsingTask TaskName="Microsoft.CodeAnalysis.BuildTasks.FormatCsc" AssemblyFile="$(_BuildTasksDirectory)$(_BuildTasksAssemblyName).dll" />
+  <!-- A compiler package can register Csc first. The worker needs the DeclaredIO task that matches FormatCsc. -->
+  <UsingTask TaskName="Microsoft.CodeAnalysis.BuildTasks.Csc" AssemblyFile="$(_BuildTasksDirectory)$(_BuildTasksAssemblyName).dll"
+             Condition="'$(MSBuildHardenedGraph)' == 'true'" Override="true" />
   <UsingTask TaskName="Microsoft.CodeAnalysis.BuildTasks.CompileManaged" AssemblyFile="$(_BuildTasksDirectory)$(_BuildTasksAssemblyName).dll" />
 
   <PropertyGroup>
@@ -283,8 +286,19 @@
       <Output TaskParameter="Dependencies" ItemName="_CompilerAnalyzerDependency" />
     </ResolveCompilerDependencies>
 
-    <!-- /noconfig must be on the direct command line, not in the response file. -->
-    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true'"
+    <!-- Use the normal Csc server client in a reusable task host. Both paths use the same prepared response. -->
+    <Csc Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(UseSharedCompilation)' == 'true'"
+         Persistant="true"
+         NoConfig="true"
+         UseSharedCompilation="true"
+         DotNetHost="$(DOTNET_HOST_PATH)"
+         PreparedResponseFileCommands="$(_HardenedCscResponse)"
+         ProjectName="$(MSBuildProjectName)"
+         TargetFramework="$(TargetFramework)"
+         DeclaredInputs="$(DOTNET_HOST_PATH);@(_CompilerToolInput);@(_CompilerAnalyzerDependency);@(_HardenedCscInput)"
+         DeclaredOutputs="@(_HardenedCscOutput)"
+         DeclaredOutputTrees="@(_HardenedCscTree)" />
+    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(UseSharedCompilation)' != 'true'"
                   Executable="$(DOTNET_HOST_PATH)"
                   Arguments="exec;--roll-forward;Major;$([MSBuild]::NormalizePath('$(_BuildTasksDirectory)', 'bincore/csc.dll'));/noconfig"
                   ResponseFileCommands="$(_HardenedCscResponse)"

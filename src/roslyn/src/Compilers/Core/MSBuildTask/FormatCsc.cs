@@ -14,8 +14,6 @@ namespace Microsoft.CodeAnalysis.BuildTasks;
 [MSBuildMultiThreadableTask]
 public sealed class FormatCsc : Csc
 {
-    public ITaskItem[] DeclaredInputs { get; set; } = Array.Empty<ITaskItem>();
-    public ITaskItem[] DeclaredOutputs { get; set; } = Array.Empty<ITaskItem>();
     public ITaskItem[] SourceRoots { get; set; } = Array.Empty<ITaskItem>();
     public ITaskItem[] AdditionalCompilerInputs { get; set; } = Array.Empty<ITaskItem>();
     public bool DeterministicSourcePaths { get; set; }
@@ -25,7 +23,7 @@ public sealed class FormatCsc : Csc
     [Output]
     public string CompilerArguments { get; private set; } = "";
 
-    /// <summary>The complete response file for running the compiler directly, for example with DeclaredExec.</summary>
+    /// <summary>The complete response for either the compiler task or a direct compiler process.</summary>
     [Output]
     public string ResponseFileCommands { get; private set; } = "";
 

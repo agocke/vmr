@@ -94,8 +94,16 @@ Compiler tasks are in `src/Compilers/Core/MSBuildTask/`:
 - `Csc.cs` - C# compiler task
 - `Vbc.cs` - VB compiler task  
 - `ManagedCompiler.cs` - Base compiler task functionality
-- Hardened C# and VB compilation use zero-I/O `FormatCsc`/`FormatVbc` and a
-  following `DeclaredExec` process, not server/IDE/tool-discovery execution. Both
+- Hardened C# and VB compilation start with zero-I/O `FormatCsc`/`FormatVbc`.
+  With `UseSharedCompilation=true`, primary and satellite `Csc` invocations
+  use `Persistant="true"` and explicit file declarations. Bind `Csc` to the
+  same assembly as `FormatCsc`, even if a compiler package registered `Csc`
+  first. A Native AOT client
+  dispatches the invocation to an unsandboxed reusable action host. A fresh
+  `Csc` task in that host passes `PreparedResponseFileCommands` to the
+  normal `ManagedCompiler` client of a separate `VBCSCompiler` server. Keep
+  temporary directories request-local, not in the server startup environment.
+  Isolated C# and all VB compilation use direct `DeclaredExec` instead. Both
   deterministic compilation and deterministic source paths are mandatory.
   Automatic mappings preserve SourceLink root aliases and cover project,
   generated-source and output paths, including CodeView. Both compilers consume
@@ -107,9 +115,10 @@ Compiler tasks are in `src/Compilers/Core/MSBuildTask/`:
   trust their nominal compiler-input-only contract; enforcement is deferred
   without per-plugin gates. The formatters' `ResponseFileCommands` output is the
   complete response file, built by `CompilerInvocation.FormatResponseFileCommands`;
-  `/noconfig` stays on the direct `DeclaredExec` command line. Direct compiler
-  processes receive explicit `MSBuildActionEnvironment` values, never server
-  state or a task-local cache.
+  `/noconfig` stays outside the response, as `NoConfig="true"` on `Csc` or
+  on the direct `DeclaredExec` command line. Direct compiler
+  processes receive explicit `MSBuildActionEnvironment` values, never a
+  task-local cache.
   Shared `CompilerInvocation` composes footprint validation
   and path mappings without another compiler inheritance layer. VB requires an
   explicit runtime path, `None`/`Embed`, or `NoVBRuntimeReference`; implicit runtime
@@ -126,8 +135,9 @@ Compiler tasks are in `src/Compilers/Core/MSBuildTask/`:
   Staged C# generated trees reuse archive/materializer publication: map only the
   physical archive output, retain `/generatedfilesout` as a logical namespace,
   and map generated logical paths as well as staged source paths to stable
-  aliases. For direct compilation a separate action indexes the archive and
-  writes dyndep; keep that sidecar in the declared graph footprint. VB archive mode is
+  aliases. Persistent `Csc` indexes the archive in the same action; direct
+  compilation uses a separate action. Keep the dyndep sidecar in the declared
+  graph footprint. VB archive mode is
   unsupported. Symlink staging is not filesystem/network confinement or
   read-only input enforcement. Compiler-task builds require source Utilities'
   `netstandard2.0` assembly and source Framework contract first

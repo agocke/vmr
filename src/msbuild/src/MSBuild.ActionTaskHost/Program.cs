@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Threading;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Shared;
 
@@ -14,6 +15,11 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
+        if (args is ["--request" or "--shutdown", ..])
+        {
+            return TaskClient.Run(args);
+        }
+
         string? materializeRoot = null;
         bool cleanTrees = false;
         bool directPublication = false;
@@ -22,6 +28,12 @@ internal static class Program
         {
             directPublication = true;
             args = args[..^1];
+        }
+
+        if (args is ["--worker", string pipe, string assembly])
+        {
+            TaskWorker.RunAsync(pipe, assembly).GetAwaiter().GetResult();
+            return 0;
         }
 
         if (args is ["--invocation" or "--write-dyndep", string file])
@@ -86,7 +98,8 @@ internal static class Program
                 return 0;
             }
 
-            return Execute(invocation) ? 0 : 1;
+            ActionExecution.Prepare(invocation);
+            return Execute(invocation, LoadAssembly(invocation.TaskAssembly)) ? 0 : 1;
         }
         catch (Exception ex) when (!ExceptionHandling.IsCriticalException(ex))
         {
@@ -95,11 +108,13 @@ internal static class Program
         }
     }
 
-    private static bool Execute(TaskInvocation invocation)
+    internal static Assembly LoadAssembly(string path)
+        => new TaskAssemblyLoadContext(path).LoadFromAssemblyPath(path);
+
+    internal static bool Execute(TaskInvocation invocation, Assembly assembly, Action<string?, bool>? report = null,
+        CancellationToken cancellationToken = default)
     {
-        ActionExecution.Prepare(invocation);
-        TaskAssemblyLoadContext context = new(invocation.TaskAssembly);
-        Assembly assembly = context.LoadFromAssemblyPath(invocation.TaskAssembly);
+        bool persistent = report is not null;
         Type taskType = assembly.GetType(invocation.TaskType, throwOnError: false, ignoreCase: true)
             ?? ResolveTaskType(assembly, invocation.TaskType);
         if (!typeof(ITask).IsAssignableFrom(taskType) || taskType.IsAbstract || !taskType.IsPublic)
@@ -107,30 +122,35 @@ internal static class Program
             throw new InvalidDataException(HostResources.Format("InvalidTaskType", invocation.TaskType));
         }
 
-        ActionExecution.ValidateTaskAttributes(taskType);
+        ActionExecution.ValidateTaskAttributes(taskType, persistent);
         TaskEnvironment environment = TaskEnvironment.CreateWithProjectDirectoryAndEnvironment(invocation.WorkingDirectory, invocation.Environment);
-        ConstructorInfo? constructor = taskType.GetConstructor([typeof(TaskEnvironment)]);
-        ITask task = (ITask)(constructor is not null
-            ? constructor.Invoke([environment])
-            : Activator.CreateInstance(taskType)!);
-        ActionBuildEngine engine = ActionExecution.Initialize(task, invocation, environment);
         try
         {
-            Dictionary<string, object> parameters = TaskParameterBinder.Bind(task, invocation.Parameters, invocation.Version == 2);
-            IReadOnlyList<string> outputs = ActionExecution.ValidateFootprint(taskType, parameters);
+            ConstructorInfo? constructor = taskType.GetConstructor([typeof(TaskEnvironment)]);
+            ITask task = (ITask)(constructor is not null
+                ? constructor.Invoke([environment])
+                : Activator.CreateInstance(taskType)!);
+            using IDisposable? disposable = task as IDisposable;
+            ActionBuildEngine engine = ActionExecution.Initialize(task, invocation, environment, report);
+            Dictionary<string, object> parameters = TaskParameterBinder.Bind(task, invocation);
+            IReadOnlyList<string> outputs = ActionExecution.ValidateFootprint(taskType, parameters, invocation.WorkingDirectory);
             GeneratedSourceTree[] trees = GeneratedSourceTree.Read(taskType, parameters);
 
-            return ActionExecution.Execute(task, engine, outputs, invocation, parameters, () =>
+            void Publish()
             {
                 foreach (GeneratedSourceTree tree in trees)
                 {
-                    tree.WriteDyndep(environment);
+                    tree.WriteDyndep(environment, direct: persistent);
                 }
-            });
+            }
+
+            return persistent
+                ? ActionExecution.ExecutePersistent(task, engine, outputs, invocation, Publish, cancellationToken)
+                : ActionExecution.Execute(task, engine, outputs, invocation, parameters, Publish);
         }
         finally
         {
-            (task as IDisposable)?.Dispose();
+            environment.Dispose();
         }
     }
 

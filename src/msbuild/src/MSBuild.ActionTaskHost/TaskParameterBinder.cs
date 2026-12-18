@@ -15,8 +15,9 @@ namespace Microsoft.Build.ActionTaskHost;
 
 internal static class TaskParameterBinder
 {
-    internal static Dictionary<string, object> Bind(ITask task, Dictionary<string, JsonElement> parameters, bool unbound = false)
+    internal static Dictionary<string, object> Bind(ITask task, TaskInvocation invocation)
     {
+        bool unbound = invocation.Version == 2;
         Type taskType = task.GetType();
         Dictionary<string, PropertyInfo> properties = new(MSBuildNameIgnoreCaseComparer.Default);
         foreach (PropertyInfo property in taskType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
@@ -26,7 +27,7 @@ internal static class TaskParameterBinder
 
         Dictionary<string, object> bound = new(MSBuildNameIgnoreCaseComparer.Default);
         HashSet<string> supplied = new(MSBuildNameIgnoreCaseComparer.Default);
-        foreach (KeyValuePair<string, JsonElement> parameter in parameters)
+        foreach (KeyValuePair<string, JsonElement> parameter in invocation.Parameters)
         {
             if (!properties.TryGetValue(parameter.Key, out PropertyInfo? property) ||
                 property.SetMethod is not { IsPublic: true } ||
@@ -67,7 +68,7 @@ internal static class TaskParameterBinder
                     }
                 }
 
-                value = ConvertValue(concrete, property.PropertyType, unbound);
+                value = ConvertValue(concrete, property.PropertyType, invocation.WorkingDirectory, unbound);
             }
             catch (Exception ex) when (ex is ArgumentException or JsonException or InvalidOperationException or NotSupportedException)
             {
@@ -92,7 +93,7 @@ internal static class TaskParameterBinder
     internal static ITaskItem[] ReadItems(JsonElement value, bool expanded)
         => TaskParameterReader.ReadItems(value, expanded);
 
-    private static object ConvertValue(JsonElement value, Type type, bool expandedItems = false)
+    private static object ConvertValue(JsonElement value, Type type, string workingDirectory, bool expandedItems = false)
     {
         if (type.IsArray)
         {
@@ -118,7 +119,7 @@ internal static class TaskParameterBinder
                     concrete = itemSpec;
                 }
 
-                array.SetValue(ConvertValue(concrete, elementType), index++);
+                array.SetValue(ConvertValue(concrete, elementType, workingDirectory), index++);
             }
 
             return array;
@@ -138,7 +139,7 @@ internal static class TaskParameterBinder
 
         if (type == typeof(AbsolutePath) || type == typeof(FileInfo) || type == typeof(DirectoryInfo))
         {
-            text = Path.GetFullPath(text);
+            text = Path.GetFullPath(text, workingDirectory);
         }
 
         return ValueTypeParser.Parse(text, type);

@@ -24,6 +24,7 @@ namespace Microsoft.CodeAnalysis.BuildTasks
     /// should be significantly faster with larger projects and have a smaller memory
     /// footprint.
     /// </summary>
+    [MSBuildDeclaredIOTask]
     [MSBuildMultiThreadableTask]
     public class Csc : ManagedCompiler
     {
@@ -56,6 +57,18 @@ namespace Microsoft.CodeAnalysis.BuildTasks
             set { _store[nameof(CheckForOverflowUnderflow)] = value; }
             get { return _store.GetOrDefault(nameof(CheckForOverflowUnderflow), false); }
         }
+
+        public ITaskItem[] DeclaredInputs { get; set; } = Array.Empty<ITaskItem>();
+
+        public ITaskItem[] DeclaredOutputs
+        {
+            set { _store[nameof(DeclaredOutputs)] = value; }
+            get { return _store.GetOrDefault(nameof(DeclaredOutputs), Array.Empty<ITaskItem>()); }
+        }
+
+        public ITaskItem[] DeclaredOutputTrees { get; set; } = Array.Empty<ITaskItem>();
+
+        public string? DotNetHost { get; set; }
 
         public string? DocumentationFile
         {
@@ -110,6 +123,9 @@ namespace Microsoft.CodeAnalysis.BuildTasks
             set { _store[nameof(PdbFile)] = value; }
             get { return (string?)_store[nameof(PdbFile)]; }
         }
+
+        /// <summary>The complete deterministic response prepared by <see cref="FormatCsc"/> for a declared compilation.</summary>
+        public string? PreparedResponseFileCommands { get; set; }
 
         /// <summary>
         /// Name of the language passed to "/preferreduilang" compiler option.
@@ -197,11 +213,49 @@ namespace Microsoft.CodeAnalysis.BuildTasks
             }
         }
 
+        protected override bool ValidateParameters()
+        {
+            // Explicit empty declarations must never turn Csc into a construction-time compiler.
+            if (_store.ContainsKey(nameof(DeclaredOutputs)) || PreparedResponseFileCommands is not null)
+            {
+                if (DeclaredOutputs.Length == 0 || string.IsNullOrEmpty(PreparedResponseFileCommands) ||
+                    !UseSharedCompilation || !NoConfig || !UsingBuiltinTool || UseCommandProcessor ||
+                    SkipCompilerExecution || HostObject != null || EnvironmentVariables?.Length > 0 || !string.IsNullOrEmpty(SharedCompilationId) ||
+                    TaskEnvironment == TaskEnvironment.Fallback || DotNetHost is null || !Path.IsPathFullyQualified(DotNetHost) ||
+                    !isDeclared(DotNetHost) || !isDeclared(PathToBuiltInTool) ||
+                    !isDeclared(Path.Combine(GetToolDirectory(), "VBCSCompiler.dll")))
+                {
+                    Log.LogErrorFromResources("CompileCsc.ExplicitToolInputs");
+                    return false;
+                }
+
+                TaskEnvironment.SetEnvironmentVariable(RuntimeHostInfo.DotNetHostPathEnvironmentName, DotNetHost);
+                // The server outlives this request. Send scratch with the request, not in its startup environment.
+                DeclaredTaskTempDirectory = TaskEnvironment.GetEnvironmentVariable("TMPDIR");
+                TaskEnvironment.SetEnvironmentVariable("TMPDIR", null);
+                TaskEnvironment.SetEnvironmentVariable("TMP", null);
+                TaskEnvironment.SetEnvironmentVariable("TEMP", null);
+            }
+
+            return base.ValidateParameters();
+
+            bool isDeclared(string path) => Array.Exists(DeclaredInputs, input => input.ItemSpec == path);
+        }
+
+        protected override string AdjustCommandsForOperatingSystem(string input)
+            => PreparedResponseFileCommands is null ? base.AdjustCommandsForOperatingSystem(input) : input;
+
         /// <summary>
         /// Fills the provided CommandLineBuilderExtension with those switches and other information that can go into a response file.
         /// </summary>
         protected override void AddResponseFileCommands(CommandLineBuilderExtension commandLine)
         {
+            if (PreparedResponseFileCommands is not null)
+            {
+                commandLine.AppendTextUnquoted(PreparedResponseFileCommands);
+                return;
+            }
+
             // Pass sdkpath and csc.rsp if we are invoking core compiler from framework to preserve the behavior that framework compiler would have.
             if (IsSdkFrameworkToCoreBridgeTask)
             {

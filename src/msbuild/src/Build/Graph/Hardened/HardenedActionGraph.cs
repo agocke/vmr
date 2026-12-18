@@ -39,9 +39,10 @@ internal sealed class HardenedActionGraph
 
     // Lowered natively by type name; GenBuild.Tasks.dll implements the same contract for ordinary builds.
     private const string DeclaredExecType = HardenedTaskClassificationResolver.DeclaredExecType;
+    private const string CscType = "Microsoft.CodeAnalysis.BuildTasks.Csc";
 
     private static readonly string[] s_declaredExecParameters =
-        ["Executable", "Arguments", "ResponseFileCommands", "EnvironmentVariables", "DeclaredInputs", "DeclaredOutputs", "DeclaredOutputTrees"];
+        ["Executable", "Arguments", "ResponseFileCommands", "EnvironmentVariables", "Sandbox", "DeclaredInputs", "DeclaredOutputs", "DeclaredOutputTrees"];
 
     // Temporary directories and the Windows installation root belong to the executor, as in DeclaredExec.
     private static readonly string[] s_executorEnvironment = ["TMPDIR", "TMP", "TEMP", "SystemRoot"];
@@ -140,6 +141,7 @@ internal sealed class HardenedActionGraph
 
     private readonly string _destination;
     private readonly string _host;
+    private readonly string _taskClient;
     private readonly string _toolHost;
     private readonly string _dotnet;
     private readonly ActionReadSandbox? _readSandbox;
@@ -172,6 +174,7 @@ internal sealed class HardenedActionGraph
             "a nonabsolute MSBuildEmitActionGraph destination");
         _destination = Path.GetFullPath(project.GetPropertyValue("MSBuildEmitActionGraph"));
         _host = project.GetPropertyValue("MSBuildActionTaskHost");
+        _taskClient = project.GetPropertyValue("MSBuildActionTaskClient");
         _toolHost = project.GetPropertyValue("MSBuildActionToolHost");
         _dotnet = project.GetPropertyValue("MSBuildActionDotNetHost");
         Dictionary<string, string> actionEnvironment = new(StringComparer.Ordinal);
@@ -194,6 +197,7 @@ internal sealed class HardenedActionGraph
         {
             Require(FileUtilities.PathsEqual(_destination, parent._destination) &&
                 FileUtilities.PathsEqual(_host, parent._host) &&
+                _taskClient == parent._taskClient &&
                 _toolHost == parent._toolHost &&
                 FileUtilities.PathsEqual(_dotnet, parent._dotnet) &&
                 _hostOS == parent._hostOS &&
@@ -322,6 +326,16 @@ internal sealed class HardenedActionGraph
 
         // Zero-I/O tasks run during construction, but DeclaredExec is never loaded.
         bool constructionTime = !hosted && inputs.Length == 0 && outputs.Length == 0;
+        bool persistent = false;
+        bool hasWorkerOption = expressions.TryGetValue("Persistant", out var worker);
+        if (hasWorkerOption)
+        {
+            Require(!constructionTime, "Persistant on a construction-time task", worker.Item2);
+            string value = bucket.Expander.ExpandIntoStringAndUnescape(worker.Item1, ExpanderOptions.ExpandAll, worker.Item2);
+            Require(bool.TryParse(value, out persistent), $"Persistant value '{value}' (expected true or false)", worker.Item2);
+            expressions.Remove("Persistant");
+        }
+
         if (constructionTime && !HardenedTaskClassificationResolver.IsDeclaredExecName(node.Name))
         {
             return false;
@@ -347,6 +361,8 @@ internal sealed class HardenedActionGraph
         Require(!string.Equals(typeName, "DeclaredExec", StringComparison.OrdinalIgnoreCase),
             $"DeclaredExec registered by its short name; register {DeclaredExecType}", node.Location);
         bool exec = registered && string.Equals(typeName, DeclaredExecType, StringComparison.OrdinalIgnoreCase);
+        Require(!hasWorkerOption || !(exec || hosted || registeredHosted),
+            "Persistant on DeclaredExec or a hosted tool", node.Location);
         if (constructionTime && !exec)
         {
             return false;
@@ -371,7 +387,20 @@ internal sealed class HardenedActionGraph
             "a task without an explicit assembly registration, a custom task factory, or specialized hosting", node.Location);
         hosted |= registeredHosted;
         string taskAssembly = CanonicalPath(assembly!.AssemblyFile, node.Location);
-        Require(trees.Count == 0, $"output trees outside {DeclaredExecType}", node.Location);
+        Require(trees.Count == 0 || (persistent && trees.Count == 1 && typeName == CscType),
+            $"output trees outside {DeclaredExecType} or persistent {CscType}", node.Location);
+        if (persistent)
+        {
+            Require(_readSandbox is null, "Persistant with enforced reads", node.Location);
+            if (_taskClient.Length != 0)
+            {
+                Require(project.GlobalProperties.ContainsKey("MSBuildActionTaskClient"),
+                    "MSBuildActionTaskClient set inside a project instead of as a global property", node.Location);
+                Require(Path.IsPathFullyQualified(_taskClient) && File.Exists(_taskClient),
+                    $"a missing or nonabsolute MSBuildActionTaskClient '{_taskClient}'", node.Location);
+            }
+        }
+
         byte[] invocation = Invocation(node, bucket, expressions, taskAssembly, typeName, hosted, footprintOnly: false);
         if (hosted)
         {
@@ -383,7 +412,8 @@ internal sealed class HardenedActionGraph
         }
         else
         {
-            _actions.Add(new(invocation, [.. inputs, taskAssembly], outputs, taskAssembly, typeName, [], requiredProducers));
+            _actions.Add(new(invocation, [.. inputs, taskAssembly], outputs, taskAssembly, typeName, [.. trees], requiredProducers,
+                Persistent: persistent, Sandboxed: !persistent));
         }
         return true;
     }
@@ -442,12 +472,22 @@ internal sealed class HardenedActionGraph
 
         Require(trees.Count <= 1, "more than one DeclaredExec output tree", node.Location);
 
+        bool sandboxed = true;
+        if (expressions.TryGetValue("Sandbox", out var sandboxExpression))
+        {
+            string value = bucket.Expander.ExpandIntoStringAndUnescape(
+                sandboxExpression.Item1, ExpanderOptions.ExpandAll, sandboxExpression.Item2);
+            sandboxed = value.Length == 0;
+            Require(sandboxed || value.Equals("none", StringComparison.OrdinalIgnoreCase),
+                $"DeclaredExec Sandbox value '{value}' (expected 'none' or empty)", sandboxExpression.Item2);
+        }
+
         // The process writes the archive; indexing its members is a separate action.
         string[] processOutputs = trees.Count == 0 ? outputs :
             Array.FindAll(outputs, path => !FileUtilities.PathsEqual(path, trees[0].Dyndep));
         _actions.Add(new(response.Length == 0 ? null : Encoding.UTF8.GetBytes(response), inputs, processOutputs, executable,
             DeclaredExecType, [], requiredProducers, arguments, _directory, ManifestExtension: ".rsp", Executable: executable,
-            Environment: [.. environment]));
+            Environment: [.. environment], Sandboxed: sandboxed));
         if (trees.Count != 0)
         {
             // Tree utilities consume just the footprint and never bind DeclaredExec.
@@ -654,6 +694,19 @@ internal sealed class HardenedActionGraph
             {
                 tools.Add(_host);
                 tools.Add(_dotnet);
+                if (action.Persistent)
+                {
+                    if (_taskClient.Length != 0)
+                    {
+                        tools.Add(_taskClient);
+                    }
+                    tools.Add(action.Assembly);
+                    string deps = Path.ChangeExtension(action.Assembly, ".deps.json");
+                    if (producers.ContainsKey(deps))
+                    {
+                        tools.Add(deps);
+                    }
+                }
                 AddToolDirectory(tools, Path.GetDirectoryName(_host)!, toolDirectories);
                 if (!producers.ContainsKey(action.Assembly))
                 {
@@ -663,7 +716,7 @@ internal sealed class HardenedActionGraph
             List<string> sortedTools = [.. tools];
             sortedTools.Sort(StringComparer.Ordinal);
             string? policy = null;
-            if (_readSandbox is not null)
+            if (_readSandbox is not null && action.Sandboxed)
             {
                 byte[] contents = _readSandbox.Policy(inputs, sortedTools, manifest, action.Executable ?? _dotnet);
                 policy = Path.Combine(manifestDirectory, Digest(contents) + ".landlock");
@@ -741,6 +794,14 @@ internal sealed class HardenedActionGraph
                     ninja.Append(' ').Append(Command("@" + plan.Manifest));
                 }
             }
+            else if (action.Persistent)
+            {
+                ninja.Append("env -i -- ").Append(Command(WorkerExecutable));
+                foreach (string argument in WorkerArguments(plan))
+                {
+                    ninja.Append(' ').Append(Command(argument));
+                }
+            }
             else
             {
                 ninja.Append(Command(_dotnet)).Append(' ').Append(Command(_host))
@@ -806,6 +867,28 @@ internal sealed class HardenedActionGraph
         return new Publication(_destination, [(_destination, ninja.ToString())], manifests);
     }
 
+    // genbuild supplies the Native AOT client. Standalone MSBuild can run the same client in the managed host.
+    private string WorkerExecutable => _taskClient.Length == 0 ? _dotnet : _taskClient;
+
+    // The client keys reuse on the execution-time identities of the same binaries the executor tracks.
+    private List<string> WorkerArguments(PlannedAction plan)
+    {
+        List<string> arguments = ["--request", plan.Manifest!, _dotnet, _host, plan.Action.Assembly];
+        if (_taskClient.Length == 0)
+        {
+            arguments.Insert(0, _host);
+        }
+        foreach (string tool in plan.Tools)
+        {
+            if (tool != _taskClient && tool != _dotnet && tool != _host && tool != plan.Action.Assembly)
+            {
+                arguments.Add(tool);
+            }
+        }
+
+        return arguments;
+    }
+
     // Emits a BuildXL configuration and a DScript spec with one Transformer.execute pip per action.
     // Actions are already topologically ordered, so consumers reference earlier producers' outputs.
     private Publication PrepareBuildXL(PlannedAction[] planned, Dictionary<string, int> producers,
@@ -826,6 +909,11 @@ internal sealed class HardenedActionGraph
                 .Append(PathLiteral('f', _dotnet)).Append(", dependsOnCurrentHostOSDirectories: true};\n");
         }
 
+        if (Array.Exists(planned, plan => !plan.Action.Sandboxed))
+        {
+            spec.Append("const shell: Transformer.ToolDefinition = {exe: f`/bin/sh`, dependsOnCurrentHostOSDirectories: true};\n");
+        }
+
         spec.Append('\n');
         for (int i = 0; i < planned.Length; i++)
         {
@@ -834,10 +922,12 @@ internal sealed class HardenedActionGraph
             List<string> arguments;
             List<string> dependencies = plan.Manifest is null ? [] : [PathLiteral('f', plan.Manifest)];
             string tool = "managedHost";
+            string? breakaway = null;
+            string executable = action.Persistent ? WorkerExecutable : action.Executable ?? _dotnet;
             if (action.ToolArguments is { } toolArguments)
             {
                 arguments = plan.Manifest is null ? [.. toolArguments] : [.. toolArguments, "@" + plan.Manifest];
-                if (action.Executable is { } executable && !FileUtilities.PathsEqual(executable, _dotnet))
+                if (action.Sandboxed && !FileUtilities.PathsEqual(executable, _dotnet))
                 {
                     tool = $"{{exe: {Reference(executable, i, producers)}, dependsOnCurrentHostOSDirectories: true}}";
                 }
@@ -845,7 +935,15 @@ internal sealed class HardenedActionGraph
             else
             {
                 dependencies.Add(ToolSet(spec, plan.Tools, i, producers, toolSets));
-                arguments = [_host, action.WriteDyndep ? "--write-dyndep" : "--invocation", plan.Manifest!, "--direct-publication"];
+                arguments = action.Persistent ? WorkerArguments(plan) :
+                    [_host, action.WriteDyndep ? "--write-dyndep" : "--invocation", plan.Manifest!, "--direct-publication"];
+            }
+            if (!action.Sandboxed)
+            {
+                // BuildXL lets only a child process break away, so a shell starts the executable and waits for it.
+                tool = "shell";
+                arguments = ["-c", "\"$@\"; exit $?", "sh", executable, .. arguments];
+                breakaway = Path.GetFileName(executable);
             }
             foreach (string input in plan.Inputs)
             {
@@ -861,7 +959,7 @@ internal sealed class HardenedActionGraph
 
             string name = "a" + i.ToString(CultureInfo.InvariantCulture);
             AppendPip(spec, name, $"{(action.WriteDyndep ? "Index" : ActionName(action))} {action.Outputs[0]}", arguments,
-                dependencies, outputs, action.WorkingDirectory, tool, action.Environment);
+                dependencies, outputs, action.WorkingDirectory, tool, action.Environment, breakaway);
             for (int t = 0; t < action.Trees.Length; t++)
             {
                 TreeOutput tree = action.Trees[t];
@@ -930,7 +1028,7 @@ internal sealed class HardenedActionGraph
 
     private void AppendPip(StringBuilder spec, string name, string description, List<string> arguments,
         List<string> dependencies, List<string> outputs, string? workingDirectory = null, string tool = "managedHost",
-        KeyValuePair<string, string>[]? environment = null)
+        KeyValuePair<string, string>[]? environment = null, string? breakaway = null)
     {
         spec.Append("const ").Append(name).Append(" = Transformer.execute({\n    tool: ").Append(tool)
             .Append(",\n    description: ").Append(StringLiteral(description)).Append(",\n    arguments: [");
@@ -957,9 +1055,22 @@ internal sealed class HardenedActionGraph
             }
         }
         spec.Append("],\n    workingDirectory: ").Append(PathLiteral('d', workingDirectory ?? _directory))
-            .Append(",\n    dependencies: [runtime, ").Append(string.Join(", ", dependencies))
-            .Append("],\n    outputs: [").Append(string.Join(", ", outputs))
-            .Append("],\n    tempDirectory: Context.getTempDirectory(").Append(StringLiteral(name)).Append("),\n});\n\n");
+            .Append(",\n    dependencies: [").Append(breakaway is null ? "runtime, " : "").Append(string.Join(", ", dependencies))
+            .Append("],\n    outputs: [").Append(string.Join(", ", outputs)).Append("],\n");
+        if (breakaway is null)
+        {
+            spec.Append("    tempDirectory: Context.getTempDirectory(").Append(StringLiteral(name)).Append("),\n");
+        }
+        else
+        {
+            // BuildXL observes nothing outside its sandbox, so it records the declared footprint as the process's
+            // accesses; that requires no sealed-directory dependency. The process can outlive the pip, so it keeps
+            // BuildXL's shared temporary directory rather than a per-pip one.
+            spec.Append("    unsafe: {childProcessesToBreakawayFromSandbox: [PathAtom.create(").Append(StringLiteral(breakaway))
+                .Append(")], trustStaticallyDeclaredAccesses: true},\n");
+        }
+
+        spec.Append("});\n\n");
     }
 
     private string Reference(string path, int consumer, Dictionary<string, int> producers)
@@ -1244,10 +1355,11 @@ internal sealed class HardenedActionGraph
         List<string> Tools, string? Policy);
 
     // Direct processes have ToolArguments; Executable defaults to the managed host and Contents to no response file.
+    // An unsandboxed process tree runs outside the executor's sandbox, which trusts its declared footprint.
     private sealed record ActionInvocation(byte[]? Contents, string[] Inputs, string[] Outputs, string Assembly, string TaskType, TreeOutput[] Trees,
         HashSet<string> RequiredProducers, IReadOnlyList<string>? ToolArguments = null, string? WorkingDirectory = null,
         bool WriteDyndep = false, string ManifestExtension = ".json", string? Executable = null,
-        KeyValuePair<string, string>[]? Environment = null)
+        KeyValuePair<string, string>[]? Environment = null, bool Sandboxed = true, bool Persistent = false)
     {
         internal IEnumerable<string> ContentInputs(IReadOnlyDictionary<string, int> producers)
         {

@@ -35,11 +35,11 @@ if (args[0] == "graph")
     string[] lines = File.ReadAllLines(args[1]);
     for (int i = 1; i < lines.Length; i++)
     {
-        if (lines[i].StartsWith("build ") && lines[i - 1].Contains("/csc.dll"))
+        if (lines[i].StartsWith("build ") && lines[i - 1].Contains("MSBuild.ActionTaskClient' '--request'"))
         {
             string[] edge = lines[i].Split(": action_");
             if (!edge[0].Contains(assembly.Replace(" ", "$ ")) || !edge[1].Contains(source.Replace(" ", "$ ")) ||
-                edge[1].Contains("MSBuild.ActionTaskHost") || edge[1].Contains("Microsoft.Build.Tasks.CodeAnalysis.dll"))
+                !edge[1].Contains("MSBuild.ActionTaskHost.dll") || !edge[1].Contains("Microsoft.Build.Tasks.CodeAnalysis.dll"))
             {
                 throw new Exception("Compilation must consume the future generated source.");
             }
