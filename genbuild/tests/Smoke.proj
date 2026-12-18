@@ -9,6 +9,14 @@
     <!-- The interposing sandbox works whether or not the BuildXL package deploys its eBPF runner. -->
     <GenBuildBxlArguments Condition="'$(GenBuildBxlArguments)' == ''">/server- /enableLinuxEBPFSandbox- /logOutput:FullOutputOnError</GenBuildBxlArguments>
     <_AppDirectory>$([System.IO.Path]::GetDirectoryName('$(GenBuildApp)'))</_AppDirectory>
+    <!-- Both executors use this toolset without an inherited XDG_RUNTIME_DIR for .NET's named mutexes. -->
+    <_CompilerServerStop>
+dll='$([System.IO.Path]::GetFullPath('$(_AppDirectory)/toolset/Roslyn/bincore/VBCSCompiler.dll'))'
+pgrep -f -- "$dll" >/dev/null || { echo 'error: C# compilation did not start the toolset compiler server.' >&amp;2; exit 1; }
+env -i "$(_AppDirectory)/toolset/action-host/MSBuild.ActionTaskClient" --shutdown || exit 1
+env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 1
+! pgrep -f -- "$dll" >/dev/null || { echo 'error: the toolset compiler server did not shut down.' >&amp;2; exit 1; }
+    </_CompilerServerStop>
   </PropertyGroup>
   <Target Name="TestRuntimeAnalyzerPackages">
     <PropertyGroup>
@@ -213,9 +221,26 @@
     </PropertyGroup>
     <Error Condition="$(_DeclaredExecGraph.Contains('GenBuild.Tasks.dll')) or $(_DeclaredExecGraph.Contains('MSBuild.ActionTaskHost'))"
            Text="DeclaredExec must lower to the process itself, not its task assembly or a task host." />
+    <Error Condition="$(_DeclaredExecGraph.Contains('trustStaticallyDeclaredAccesses'))"
+           Text="An empty Sandbox must retain BuildXL's normal sandbox." />
     <Exec WorkingDirectory="$(_DeclaredExecRoot)" Command="bxl /c:obj/genbuild/config.dsc $(GenBuildBxlArguments)" />
     <Error Condition="!$([System.IO.File]::ReadAllText('$(_DeclaredExecResult)').Equals('$(_DeclaredExecExpected)'))"
            Text="BuildXL must run the same process as ordinary DeclaredExec." />
+    <Delete Files="$(_DeclaredExecResult)" />
+    <MSBuild Projects="$(_DeclaredExecRoot)DeclaredExec.proj"
+             Properties="GenBuildTasksAssembly=$(_AppDirectory)/toolset/GenBuild.Tasks.dll;ExecSandbox=none" />
+    <Error Condition="!$([System.IO.File]::ReadAllText('$(_DeclaredExecResult)').Equals('$(_DeclaredExecExpected)'))"
+           Text="Sandbox=none must preserve ordinary MSBuild execution." />
+    <Delete Files="$(_DeclaredExecResult)" />
+    <Exec Command="$(_App) build &quot;$(_DeclaredExecRoot)DeclaredExec.proj&quot; -p:ExecSandbox=none" />
+    <PropertyGroup>
+      <_DeclaredExecGraph>$([System.IO.File]::ReadAllText('$(_DeclaredExecRoot)obj/genbuild/config.dsc.actions/graph.dsc'))</_DeclaredExecGraph>
+    </PropertyGroup>
+    <Error Condition="!$(_DeclaredExecGraph.Contains('trustStaticallyDeclaredAccesses'))"
+           Text="An unsandboxed DeclaredExec must trust its declared footprint in BuildXL." />
+    <Exec WorkingDirectory="$(_DeclaredExecRoot)" Command="bxl /c:obj/genbuild/config.dsc $(GenBuildBxlArguments)" />
+    <Error Condition="!$([System.IO.File]::ReadAllText('$(_DeclaredExecResult)').Equals('$(_DeclaredExecExpected)'))"
+           Text="BuildXL must run an unsandboxed DeclaredExec with the same arguments, environment and response file." />
     <Delete Files="$(_DeclaredExecResult)" />
     <Exec Command="$(_App) build &quot;$(_DeclaredExecRoot)DeclaredExec.proj&quot; --backend ninja" />
     <Exec WorkingDirectory="$(_DeclaredExecRoot)" Command="ninja -f obj/genbuild/build.ninja" />
@@ -1511,6 +1536,10 @@
     <Exec WorkingDirectory="$(_SatelliteRoot)action" Command="ninja -f build.ninja" />
     <Exec Condition="'$(GenBuildTestSandboxedSatellites)' == 'true'"
           Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_SatelliteRoot)action/bin/Debug/net11.0/SatelliteFixture.dll&quot; direct-graph &quot;$(_SatelliteRoot)action/build.ninja&quot;" />
+    <Exec Condition="'$(GenBuildTestSandboxedSatellites)' == 'true'"
+          Command="$(_App) build &quot;$(_SatelliteRoot)action/SatelliteSource.csproj&quot; $(_SatelliteArguments) -p:UseSharedCompilation=true -p:MSBuildEmitActionGraph=&quot;$(_SatelliteRoot)action/server.ninja&quot;" />
+    <Exec Condition="'$(GenBuildTestSandboxedSatellites)' == 'true'"
+          Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_SatelliteRoot)action/bin/Debug/net11.0/SatelliteFixture.dll&quot; server-graph &quot;$(_SatelliteRoot)action/server.ninja&quot;" />
     <Exec Command="$(_App) restore &quot;$(_SatelliteRoot)ordinary/SatelliteSource.csproj&quot; $(_SatelliteArguments) -p:MSBuildRestoreGraphInputs=false -t:Build" />
     <GetFileHash Files="$(_SatelliteRoot)action/obj/Debug/net11.0/%(_SatelliteCulture.Identity)/SatelliteFixture.resources.cs">
       <Output TaskParameter="Items" ItemName="_SatelliteSourceHash" />
@@ -1539,6 +1568,16 @@
                       '@(_SatelliteUpdatedHash->'%(FileHash)')' != '@(_SatelliteUpdatedOrdinaryHash->'%(FileHash)')'"
            Text="Parent DLL changes must regenerate both satellite sources with ordinary byte parity." />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;%(_SatelliteDirectory.Identity)bin/Debug/net11.0/SatelliteFixture.dll&quot; 2.3.4.5" />
+    <Exec Condition="'$(GenBuildTestSandboxedSatellites)' == 'true'" WorkingDirectory="$(_SatelliteRoot)action"
+          Command="ninja -f server.ninja -t clean &amp;&amp; ninja -f server.ninja" ConsoleToMSBuild="true">
+      <Output TaskParameter="ConsoleOutput" ItemName="_SatelliteServerOutput" />
+    </Exec>
+    <Error Condition="'$(GenBuildTestSandboxedSatellites)' == 'true' and
+                      '@(_SatelliteServerOutput->WithMetadataValue('Identity', 'CompilerServer: server - server processed compilation - SatelliteSource %28net11.0%29')->Count())' != '3'"
+           Text="The compiler server must process the primary and both satellite compilations." />
+    <Exec Condition="'$(GenBuildTestSandboxedSatellites)' == 'true'"
+          Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_SatelliteRoot)action/bin/Debug/net11.0/SatelliteFixture.dll&quot; 2.3.4.5" />
+    <Exec Condition="'$(GenBuildTestSandboxedSatellites)' == 'true'" Command="$(_CompilerServerStop)" />
     <Message Importance="high" Text="Satellite source passed deferred producer ordering, ordinary source-byte parity, all inherited/authored attributes, culture resources and incremental parent changes. $(_SatelliteRoot)" />
   </Target>
   <Target Name="TestXlfLocalization">
@@ -3802,10 +3841,10 @@
   </Target>
   <Target Name="TestSandboxedCompilers" DependsOnTargets="TestCsc;TestVbc">
     <ItemGroup>
-      <_SandboxedCompiler Include="csc/short/project/Csc.proj" Case="short" />
-      <_SandboxedCompiler Include="csc/signed/project/Csc.proj" Case="signed" />
-      <_SandboxedCompiler Include="vbc/short/project/Vbc.proj" Case="short" />
-      <_SandboxedCompiler Include="vbc/explicit-runtime/project/Vbc.proj" Case="explicit-runtime" />
+      <_SandboxedCompiler Include="csc/short/project/Csc.proj" Case="short" Server="True" />
+      <_SandboxedCompiler Include="csc/signed/project/Csc.proj" Case="signed" Server="True" />
+      <_SandboxedCompiler Include="vbc/short/project/Vbc.proj" Case="short" Server="False" />
+      <_SandboxedCompiler Include="vbc/explicit-runtime/project/Vbc.proj" Case="explicit-runtime" Server="False" />
       <_SandboxedArtifact Include="@(_SandboxedCompiler->'$(_TestDirectory)%(RelativeDir)obj/Hello.dll');
                                   @(_SandboxedCompiler->'$(_TestDirectory)%(RelativeDir)obj/Hello.pdb');
                                   @(_SandboxedCompiler->'$(_TestDirectory)%(RelativeDir)obj/ref/Hello.dll');
@@ -3842,6 +3881,49 @@
     </GetFileHash>
     <Error Condition="'@(_SandboxedBaselineHash->'%(FileHash)')' != '@(_SandboxedResultHash->'%(FileHash)')'"
            Text="BuildXL and Ninja must produce identical C# and VB assemblies, PDBs, reference assemblies and documentation." />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)%(_SandboxedCompiler.Identity)&quot; --backend buildxl -p:TestCase=%(_SandboxedCompiler.Case) -p:UseSharedCompilation=true" />
+    <ItemGroup>
+      <_SandboxedServerGraph Include="@(_SandboxedCompiler->'$(_TestDirectory)%(RelativeDir)obj/genbuild/config.dsc.actions/graph.dsc')" />
+    </ItemGroup>
+    <Error Condition="'%(_SandboxedServerGraph.Server)' != $([System.IO.File]::ReadAllText('%(_SandboxedServerGraph.Identity)').Contains('MSBuild.ActionTaskClient&quot;), Cmd.argument(&quot;--request&quot;')) or
+                      '%(_SandboxedServerGraph.Server)' != $([System.IO.File]::ReadAllText('%(_SandboxedServerGraph.Identity)').Contains('childProcessesToBreakawayFromSandbox'))"
+           Text="Only shared C# compilation may use the compiler server outside the BuildXL sandbox." />
+    <Exec WorkingDirectory="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)" Command="bxl /c:obj/genbuild/config.dsc $(GenBuildBxlArguments)" />
+    <GetFileHash Files="@(_SandboxedArtifact)">
+      <Output TaskParameter="Items" ItemName="_SandboxedServerHash" />
+    </GetFileHash>
+    <Error Condition="'@(_SandboxedBaselineHash->'%(FileHash)')' != '@(_SandboxedServerHash->'%(FileHash)')'"
+           Text="BuildXL compiler-server compilation must match isolated compilation." />
+    <Exec Command="$(_CompilerServerStop)" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)%(_SandboxedCompiler.Identity)&quot; --backend ninja -p:TestCase=%(_SandboxedCompiler.Case) -p:UseSharedCompilation=true" />
+    <Exec WorkingDirectory="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)" Command="ninja -f obj/genbuild/build.ninja -t clean &amp;&amp; ninja -f obj/genbuild/build.ninja" />
+    <GetFileHash Files="@(_SandboxedArtifact)">
+      <Output TaskParameter="Items" ItemName="_SandboxedNinjaServerHash" />
+    </GetFileHash>
+    <Error Condition="'@(_SandboxedBaselineHash->'%(FileHash)')' != '@(_SandboxedNinjaServerHash->'%(FileHash)')'"
+           Text="Ninja compiler-server compilation must match isolated compilation." />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/short/project/Csc.proj&quot; --backend ninja -p:UseSharedCompilation=true -p:TestCase=compiler-error" />
+    <Exec WorkingDirectory="$(_TestDirectory)csc/short/project" Command="ninja -f obj/genbuild/build.ninja"
+          IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" ConsoleToMSBuild="true">
+      <Output TaskParameter="ExitCode" PropertyName="_ServerFailureExitCode" />
+      <Output TaskParameter="ConsoleOutput" PropertyName="_ServerFailureLog" />
+    </Exec>
+    <Error Condition="'$(_ServerFailureExitCode)' == '0' or !$(_ServerFailureLog.Contains('CS1029')) or
+                      !$(_ServerFailureLog.Contains('CompilerServer: server - server processed compilation'))"
+           Text="A failed server compilation must propagate its diagnostic and exit status through the task client." />
+    <GetFileHash Files="@(_SandboxedArtifact)">
+      <Output TaskParameter="Items" ItemName="_ServerFailureHash" />
+    </GetFileHash>
+    <Error Condition="'@(_SandboxedBaselineHash->'%(FileHash)')' != '@(_ServerFailureHash->'%(FileHash)')'"
+           Text="A failed task client request must preserve prior Ninja outputs." />
+    <Exec Command="$(_CompilerServerStop)" />
+    <Exec Command="$(_App) build &quot;$(_TestDirectory)csc/short/project/Csc.proj&quot; --backend ninja --enforce-reads -p:UseSharedCompilation=true -p:MSBuildActionEnvironment=TMPDIR -p:MSBuildActionSandboxReadFiles=&quot;$(GenBuildTestHost)&quot;"
+          EnvironmentVariables="TMPDIR=$(_TestDirectory)" />
+    <PropertyGroup>
+      <_ReadEnforcedGraph>$([System.IO.File]::ReadAllText('$(_TestDirectory)csc/short/project/obj/genbuild/build.ninja'))</_ReadEnforcedGraph>
+    </PropertyGroup>
+    <Error Condition="$(_ReadEnforcedGraph.Contains('MSBuild.ActionTaskClient')) or !$(_ReadEnforcedGraph.Contains('genbuild-landlock')) or !$(_ReadEnforcedGraph.Contains('/csc.dll'))"
+           Text="Enforced reads must select isolated C# compilation even when shared compilation was requested." />
     <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json"
           DestinationFiles="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.runtimeconfig.json" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.dll&quot;" />
@@ -5058,11 +5140,13 @@
   </Target>
   <Target Name="TestSandboxedCompilerGeneratedFiles">
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="TestCompilerGeneratedFiles"
-             Properties="Configuration=$(Configuration);GenBuildApp=$(GenBuildApp);GenBuildTestHost=$(GenBuildTestHost);GenBuildTestSandboxedCompilerGeneratedFiles=true" />
+             Properties="Configuration=$(Configuration);GenBuildApp=$(GenBuildApp);GenBuildTestHost=$(GenBuildTestHost);GenBuildTestSharedCompilation=true" />
   </Target>
   <Target Name="TestCompilerGeneratedFiles">
     <PropertyGroup>
       <_GeneratedRoot>$([MSBuild]::NormalizeDirectory('$(_TestDirectory)', 'compiler-generated-files'))</_GeneratedRoot>
+      <GenBuildTestSharedCompilation Condition="'$(GenBuildTestSharedCompilation)' == ''">false</GenBuildTestSharedCompilation>
+      <_GeneratedSharing>-p:UseSharedCompilation=$(GenBuildTestSharedCompilation)</_GeneratedSharing>
       <_GeneratedAction>$(_GeneratedRoot)action/</_GeneratedAction>
       <_GeneratedTree>$([MSBuild]::NormalizePath('$(_GeneratedAction)', 'obj/generated tree'))</_GeneratedTree>
       <_GeneratedOrdinaryTree>$([MSBuild]::NormalizePath('$(_GeneratedRoot)ordinary', 'obj/generated tree'))</_GeneratedOrdinaryTree>
@@ -5088,9 +5172,10 @@
     <Copy SourceFiles="@(_GeneratedFixture)" DestinationFolder="%(_GeneratedDirectory.Identity)" />
     <!-- Compile fixture tools explicitly; consumer Restore and construction must never compile. -->
     <Copy SourceFiles="$(MSBuildThisFileDirectory)HelloWorld.csproj" DestinationFolder="$(_GeneratedRoot)seed" />
-    <Exec Command="$(_App) restore &quot;$(_GeneratedRoot)seed/HelloWorld.csproj&quot; $(_GeneratedArguments)" />
+    <!-- The packaged compiler and its server run on net10.0 when both 10 and 11 are installed. -->
+    <Exec Command="$(_App) restore &quot;$(_GeneratedRoot)seed/HelloWorld.csproj&quot; $(_GeneratedArguments) -p:TargetFramework=net10.0" />
     <MSBuild Projects="$(MSBuildThisFileDirectory)FrameworkPackInputs.proj"
-             Properties="FrameworkPackInputs=$(_GeneratedRoot)seed/obj/frameworkpackinputs/HelloWorld.csproj.g.props">
+             Properties="FrameworkPackInputs=$(_GeneratedRoot)seed/obj/frameworkpackinputs/HelloWorld.csproj.g.props;FrameworkPackTargetFramework=net10.0">
       <Output TaskParameter="TargetOutputs" ItemName="_GeneratedCompilerReference" />
     </MSBuild>
     <Error Condition="'@(_GeneratedCompilerReference)' == ''" Text="Generator fixture preparation did not capture compiler references." />
@@ -5101,10 +5186,10 @@
     <Exec Command="$(_App) restore &quot;%(_GeneratedDirectory.Identity)CompilerGeneratedFiles.csproj&quot; $(_GeneratedArguments)" />
     <Error Condition="Exists('%(_GeneratedDirectory.Identity)bin') or Exists('%(_GeneratedDirectory.Identity)obj/Debug/net11.0/CompilerGeneratedFixture.dll') or Exists('%(_GeneratedDirectory.Identity)obj/generated tree') or Exists('%(_GeneratedDirectory.Identity)obj/generated tree.tree.zip') or Exists('%(_GeneratedDirectory.Identity)obj/generated tree.tree.dd') or Exists('%(_GeneratedDirectory.Identity)obj/generated tree.tree.json')"
            Text="Consumer Restore must not compile or produce generated sources/archive." />
-    <Exec Command="$(_App) build &quot;$(_GeneratedAction)CompilerGeneratedFiles.csproj&quot; $(_GeneratedArguments) -p:MSBuildEmitActionGraph=&quot;$(_GeneratedAction)build.ninja&quot;" />
+    <Exec Command="$(_App) build &quot;$(_GeneratedAction)CompilerGeneratedFiles.csproj&quot; $(_GeneratedArguments) $(_GeneratedSharing) -p:MSBuildEmitActionGraph=&quot;$(_GeneratedAction)build.ninja&quot;" />
     <Error Condition="Exists('$(_GeneratedAction)bin') or Exists('$(_GeneratedCompilerDll)') or Exists('$(_GeneratedTree)') or Exists('$(_GeneratedTree).tree.zip') or Exists('$(_GeneratedTree).tree.dd') or Exists('$(_GeneratedTree).tree.json')"
            Text="Construction must only describe the compiler-generated tree, without compiling or publishing it." />
-    <Exec Command="$(_GeneratedVerifier) graph &quot;$(_GeneratedAction)build.ninja&quot; &quot;$(_GeneratedTree)&quot; &quot;$(_GeneratedLogicalTree)&quot;" />
+    <Exec Command="$(_GeneratedVerifier) graph &quot;$(_GeneratedAction)build.ninja&quot; &quot;$(_GeneratedTree)&quot; &quot;$(_GeneratedLogicalTree)&quot; $(GenBuildTestSharedCompilation)" />
     <Exec WorkingDirectory="$(_GeneratedAction)" Command="ninja -f build.ninja" />
     <Exec Command="$(_App) restore &quot;$(_GeneratedRoot)ordinary/CompilerGeneratedFiles.csproj&quot; $(_GeneratedArguments) -p:MSBuildRestoreGraphInputs=false -p:PathMap=&quot;$(_GeneratedRoot)ordinary/=$(_GeneratedLogicalProject)/&quot; -t:Build" />
     <Exec Command="$(_GeneratedVerifier) compare &quot;$(_GeneratedTree)&quot; &quot;$(_GeneratedOrdinaryTree)&quot;" />
@@ -5145,7 +5230,7 @@
            Text="Repeated compilation must produce a deterministic generated-source ZIP." />
     <Exec Command="$(_GeneratedVerifier) recovery-failures &quot;$(_GeneratedAction)build.ninja&quot; &quot;$(_GeneratedTree)&quot; &quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/action-host/MSBuild.ActionTaskHost.dll&quot;" />
     <Exec Command="$(_GeneratedVerifier) clean &quot;$(_GeneratedAction)build.ninja&quot; &quot;$(_GeneratedTree)&quot; &quot;$(GenBuildTestHost)&quot; &quot;$(_AppDirectory)/toolset/action-host/MSBuild.ActionTaskHost.dll&quot;" />
-    <Exec Command="$(_App) build &quot;$(_GeneratedAction)CompilerGeneratedFiles.csproj&quot; $(_GeneratedArguments) -p:MSBuildEmitActionGraph=&quot;$(_GeneratedAction)config.dsc&quot;" />
+    <Exec Command="$(_App) build &quot;$(_GeneratedAction)CompilerGeneratedFiles.csproj&quot; $(_GeneratedArguments) $(_GeneratedSharing) -p:MSBuildEmitActionGraph=&quot;$(_GeneratedAction)config.dsc&quot;" />
     <Exec WorkingDirectory="$(_GeneratedAction)" Command="bxl /c:config.dsc $(GenBuildBxlArguments)" />
     <Exec Command="$(_GeneratedVerifier) compare &quot;$(_GeneratedTree)&quot; &quot;$(_GeneratedOrdinaryTree)&quot;" />
     <Exec WorkingDirectory="$(_GeneratedAction)" Command="ninja -f build.ninja clean" />
@@ -5252,7 +5337,7 @@
       <_GeneratedConflict Include="source" Root="$([MSBuild]::NormalizePath('$(_GeneratedRoot)', 'action'))" />
       <_GeneratedConflict Include="output" Root="$([MSBuild]::NormalizePath('$(_GeneratedAction)', 'obj/Debug/net11.0'))" />
     </ItemGroup>
-    <Exec Command="$(_App) build &quot;$(_GeneratedAction)CompilerGeneratedFiles.csproj&quot; $(_GeneratedArguments) -p:CompilerGeneratedFilesOutputPath=&quot;%(_GeneratedConflict.Root)&quot; -p:MSBuildEmitActionGraph=&quot;$(_GeneratedAction)%(_GeneratedConflict.Identity)-conflict.ninja&quot;"
+    <Exec Command="$(_App) build &quot;$(_GeneratedAction)CompilerGeneratedFiles.csproj&quot; $(_GeneratedArguments) $(_GeneratedSharing) -p:CompilerGeneratedFilesOutputPath=&quot;%(_GeneratedConflict.Root)&quot; -p:MSBuildEmitActionGraph=&quot;$(_GeneratedAction)%(_GeneratedConflict.Identity)-conflict.ninja&quot;"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" ItemName="_GeneratedConflictExitCode" />
     </Exec>
@@ -5260,6 +5345,7 @@
                       Exists('$(_GeneratedAction)%(_GeneratedConflict.Identity)-conflict.ninja') or
                       Exists('$(_GeneratedAction)%(_GeneratedConflict.Identity)-conflict.ninja.actions')"
            Text="Trees overlapping source inputs or ordinary file outputs must fail graph construction without publication." />
+    <Exec Condition="'$(GenBuildTestSharedCompilation)' == 'true'" Command="$(_CompilerServerStop)" />
     <Message Importance="high" Text="Compiler-generated files: ordinary byte/path/PDB parity, single compile, deterministic archive, dyndep recovery, ownership, tree-aware clean/rebuild, empty tree and failure preservation. $(_GeneratedRoot)" />
   </Target>
 </Project>

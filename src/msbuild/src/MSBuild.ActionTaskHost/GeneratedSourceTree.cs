@@ -40,7 +40,7 @@ internal sealed class GeneratedSourceTree
         }
     }
 
-    // Executed tasks keep the legacy sandboxed compiler profile; graph-lowered processes only have index manifests.
+    // Persistent Csc produces the archive and index together. Direct processes have separate index manifests.
     internal static GeneratedSourceTree[] Read(Type taskType, Dictionary<string, object> parameters)
         => Read(taskType.FullName!, parameters, "Microsoft.CodeAnalysis.BuildTasks.CompileManaged");
 
@@ -72,7 +72,8 @@ internal sealed class GeneratedSourceTree
 
         Require(value is ITaskItem[], taskType);
         ITaskItem[] items = (ITaskItem[])value;
-        Require(items.Length == 0 || (items.Length == 1 && taskType == treeTaskType), taskType);
+        Require(items.Length == 0 || (items.Length == 1 &&
+            (taskType == treeTaskType || taskType == "Microsoft.CodeAnalysis.BuildTasks.Csc")), taskType);
         GeneratedSourceTree[] trees = new GeneratedSourceTree[items.Length];
         for (int i = 0; i < items.Length; i++)
         {

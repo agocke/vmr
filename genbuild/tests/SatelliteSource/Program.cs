@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Resources;
+using System.Text.Json;
 
 [assembly: AssemblyCompany("Company \"quote\" \\ value")]
 [assembly: AssemblyCopyright("Copyright (c) satellite fixture")]
@@ -17,9 +18,9 @@ internal static class Program
 {
     private static void Main(string[] args)
     {
-        if (args[0] == "direct-graph")
+        if (args[0] is "direct-graph" or "server-graph")
         {
-            CheckDirectGraph(args[1]);
+            CheckGraph(args[1], shared: args[0] == "server-graph");
             return;
         }
 
@@ -65,19 +66,50 @@ internal static class Program
         Console.WriteLine("Satellite identities, attributes and translated resources verified: " + args[0]);
     }
 
-    private static void CheckDirectGraph(string graph)
+    private static void CheckGraph(string graph, bool shared)
     {
         int compilers = 0;
-        foreach (string command in File.ReadLines(graph).Where(line => line.StartsWith("  command = ") && line.Contains("/csc.dll")))
+        foreach (string command in File.ReadLines(graph).Where(line => line.StartsWith("  command = ")))
         {
+            string response;
+            if (command.Contains("MSBuild.ActionTaskClient' '--request'"))
+            {
+                string file = Directory.GetFiles(graph + ".actions", "*.json").Single(path => command.Contains(path));
+                using JsonDocument manifest = JsonDocument.Parse(File.ReadAllText(file));
+                JsonElement invocation = manifest.RootElement;
+                JsonElement parameters = invocation.GetProperty("parameters");
+                if (!shared || invocation.GetProperty("taskType").GetString() != "Microsoft.CodeAnalysis.BuildTasks.Csc" ||
+                    parameters.TryGetProperty("Persistant", out _) ||
+                    parameters.GetProperty("UseSharedCompilation").GetProperty("scalar").GetString() != "true" ||
+                    parameters.GetProperty("NoConfig").GetProperty("scalar").GetString() != "true" ||
+                    !parameters.GetProperty("DeclaredInputs").GetProperty("items").EnumerateArray().Any(
+                        item => item.GetProperty("itemSpec").GetString().EndsWith("/VBCSCompiler.dll")) ||
+                    !parameters.GetProperty("DeclaredOutputs").GetProperty("items").EnumerateArray().Any(
+                        item => item.GetProperty("itemSpec").GetString().EndsWith(".dll")))
+                {
+                    throw new Exception("Expected an execution-phase Csc invocation with declared compiler and assembly files.");
+                }
+                response = parameters.GetProperty("PreparedResponseFileCommands").GetProperty("scalar").GetString();
+            }
+            else if (command.Contains("/csc.dll"))
+            {
+                if (shared || !command.Contains("/noconfig") || command.Contains(" '/shared'"))
+                {
+                    throw new Exception("Only isolated compilation should run csc.dll directly.");
+                }
+                string file = Directory.GetFiles(graph + ".actions", "*.rsp").Single(path => command.Contains("@" + path));
+                response = File.ReadAllText(file);
+            }
+            else
+            {
+                continue;
+            }
+
             compilers++;
-            string file = Directory.GetFiles(graph + ".actions", "*.rsp").Single(path => command.Contains("@" + path));
-            string response = File.ReadAllText(file);
-            if (command.Contains("--invocation") || !command.Contains("/noconfig") ||
-                response.Contains("/__MSBuildSandbox Path/operand ") || !response.Contains("/deterministic+") ||
+            if (response.Contains("/__MSBuildSandbox Path/operand ") || !response.Contains("/deterministic+") ||
                 !response.Contains("/pathmap:"))
             {
-                throw new Exception("Expected direct deterministic compiler commands with resolved paths.");
+                throw new Exception("Expected deterministic compiler commands with resolved paths.");
             }
         }
 

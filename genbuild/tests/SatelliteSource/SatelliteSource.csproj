@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- Simulate an earlier Microsoft.Net.Compilers.Toolset registration. Neither shared action may use it. -->
+  <UsingTask TaskName="Microsoft.CodeAnalysis.BuildTasks.Csc" AssemblyFile="package/Microsoft.Build.Tasks.CodeAnalysis.dll"
+             Condition="'$(MSBuildHardenedGraph)' == 'true'" />
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <OutputType>Exe</OutputType>

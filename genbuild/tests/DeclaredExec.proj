@@ -8,6 +8,7 @@
                   ResponseFileCommands="response text"
                   EnvironmentVariables="GREETING=hello world"
                   DeclaredInputs="/bin/sh"
-                  DeclaredOutputs="out/result.txt" />
+                  DeclaredOutputs="out/result.txt"
+                  Sandbox="$(ExecSandbox)" />
   </Target>
 </Project>

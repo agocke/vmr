@@ -150,7 +150,8 @@ Treatment is per invocation:
 | Both lists empty without `DeclaredTool` | Audit the implementation, bind, and execute during construction |
 | Nonempty outputs, registered as `GenBuild.Tasks.DeclaredExec` | Lower to a direct process action without loading the task |
 | Nonempty outputs and `DeclaredTool="hosted"` | Capture unbound parameters for a typed tool; load and bind only at execution |
-| Nonempty outputs without `DeclaredTool` | Use the selected registration's `TaskFactory="HostedTool"` if present, otherwise capture a legacy opaque action |
+| Nonempty outputs and `Persistant="true"` | Capture unbound parameters for a task in a reusable unsandboxed host |
+| Other nonempty outputs | Use the selected registration's `TaskFactory="HostedTool"` if present, otherwise capture a single-use task action |
 | Missing or invalid declarations | Reject graph generation |
 
 `DeclaredTool` is a literal opt-in, not a task setter; `hosted` is its only value.
@@ -158,11 +159,10 @@ Treatment is per invocation:
 ### Declared processes
 
 [`DeclaredExec`](../../../../../genbuild/tasks/DeclaredExec.cs) runs one
-program as a build action with a complete declared footprint. It is the only
-way a graph runs an external command line. Pure zero-I/O tasks compute the
-command, for example `FormatCsc` and `FormatILLink` return response text, and a
-following `DeclaredExec` runs it. Construction recognizes the registered type
-name `GenBuild.Tasks.DeclaredExec` and lowers the invocation natively without
+program as a build action with a complete declared footprint. Pure zero-I/O
+tasks such as `FormatCsc` (for isolated compilation) and `FormatILLink`
+compute the response text for a following `DeclaredExec`. Construction recognizes
+the registered type name `GenBuild.Tasks.DeclaredExec` and lowers it natively without
 loading or binding the task, so the registration's assembly is not a
 dependency. A registration under the short name `DeclaredExec` is rejected,
 because the type cannot be identified without loading it. Ordinary MSBuild
@@ -178,6 +178,7 @@ build with an unmodified SDK.
 | `EnvironmentVariables` | `NAME=value` items added to an otherwise empty environment. Duplicates, executor-owned names (`TMPDIR`, `TMP`, `TEMP`, `SystemRoot`, `MSBUILD_ACTION_*`) and names selected by `MSBuildActionEnvironment` are errors |
 | `DeclaredInputs`, `DeclaredOutputs` (required) | The complete footprint; outputs are distinct regular files and at least one is required |
 | `DeclaredOutputTrees` | At most one generated-source tree; graph executors only |
+| `Sandbox` | Omitted or empty uses the executor's normal policy. `none` (case-insensitive) opts this process out of sandboxing. Other values are errors. Ordinary MSBuild validates the option but has no sandbox |
 
 Other parameters, `<Output>` mappings, host objects and hosted bindings are
 errors; the task returns no values. The process starts in the project
@@ -201,8 +202,17 @@ from the built-in `Exec`:
 Ordinary execution enforces only what it can check without a sandbox: a
 rooted, declared executable, existing input files, distinct outputs that are
 not inputs, and every output produced. Graph executors also confine access:
-BuildXL monitors every action, and Ninja's Linux `--enforce-reads` restricts
-reads. The command, footprint and environment define the action. Neither the
+by default BuildXL monitors each declared process, and Ninja's Linux `--enforce-reads`
+restricts reads. `Sandbox="none"` opts one invocation out, without requesting
+a persistent worker or changing the program's arguments. The declared
+footprint still defines the action and its cache key, but nothing checks the
+process against it, and the process and its descendants may outlive the
+action. Ninja omits the read-enforcement launcher. BuildXL runs the
+executable through `/bin/sh`, lets the executable's process tree break away from
+its sandbox, records the declared footprint as the observed accesses, and
+gives it BuildXL's shared temporary directory, because it can outlive the pip.
+This is separate from [persistent tasks](#persistent-tasks). The command,
+footprint and environment define the action. Neither the
 formatter assembly nor the `DeclaredExec` registration is an implicit
 dependency, so a formatter change that produces the same command need not
 invalidate cached outputs. The executable can be the output of an earlier
@@ -829,20 +839,27 @@ with a BuildXL configuration at the destination and a DScript spec at
 `<destination>.actions/graph.dsc`. Each action is one `Transformer.execute` pip
 with the same declared inputs, outputs and host/tool files as its Ninja edge.
 Actions are published in producer order, so a consumer references its producer's
-`getOutputFile` result rather than a source-file literal. After direct compilation
-a utility pip indexes the generated-source archive for dyndep, and a separate
-pip materializes the archive into an exclusive opaque
-directory and publishes its receipt.
+`getOutputFile` result rather than a source-file literal. A utility pip after
+direct compilation, or the persistent `Csc` pip itself, indexes the generated-source
+archive for dyndep. A separate pip materializes the archive into an exclusive
+opaque directory and publishes its receipt.
 
 The configuration declares one writable, non-scrubbable mount for each minimal
 output directory. The managed host's .NET installation (the resolved directory
 of `MSBuildActionDotNetHost`) is a sealed source directory, so runtime files are
 tracked by content without enumerating them during construction. Pips depend on
 the host operating-system directories and receive BuildXL's private temporary
-directory. BuildXL reserves `Out` beside the configuration for objects, cache
+directory. A `Sandbox="none"` process or `Persistant="true"` task instead
+runs its executable through
+`/bin/sh` with `childProcessesToBreakawayFromSandbox` and
+`trustStaticallyDeclaredAccesses`, so BuildXL records its declared footprint as
+the observed accesses and keeps it cacheable. BuildXL allows that only without
+sealed-directory dependencies, so the pip omits the runtime directory. Because
+the process can outlive the pip, it gets BuildXL's shared temporary directory.
+BuildXL reserves `Out` beside the configuration for objects, cache
 and logs; task outputs may not overlap it.
 
-BuildXL monitors every pip's file accesses and fails the build on undeclared
+BuildXL monitors every other pip's file accesses and fails the build on undeclared
 reads or writes outside those system directories, rather than relying on
 timestamps. Its incrementality and cache are content-addressed: deleted outputs
 are restored from cache, and reverting an input reuses the earlier result.
@@ -850,7 +867,7 @@ Because BuildXL already observes reads and blocks undeclared writes, the
 Landlock launcher is not nested inside it; combining
 `MSBuildActionSandboxLauncher` with a `.dsc` destination is a construction
 error. BuildXL removes declared outputs before running a pip and discards a
-failed pip's outputs, so its commands pass `--direct-publication` to the host.
+failed pip's outputs, so its single-use host commands pass `--direct-publication`.
 BuildXL has no generated clean target; remove outputs directly.
 
 ## Standalone task hosts
@@ -917,12 +934,11 @@ with that file name, as for the Roslyn assemblies named by ApiCompat's
 `RoslynAssembliesPath`. Since an action is its outputs' only writer, a tool
 writes them directly; temporary-file replacement would write undeclared siblings.
 
-`MSBuild.ActionTaskHost` accepts `--invocation <file.json>` for legacy tasks:
-project registrations without a hosted tool, and builds that emit a graph
-without `MSBuildActionToolHost`. No toolset registration uses it.
+`MSBuild.ActionTaskHost` accepts `--invocation <file.json>` for single-use
+managed tasks and `--worker <pipe> <task assembly>` for persistent tasks.
 The `--write-dyndep` and `--materialize-tree` commands read only the tree
 footprint from the manifest, without loading or executing the compiler task.
-Version 2 legacy invocations preserve both expanded interpretations of
+Version 2 task invocations preserve both expanded interpretations of
 each authored parameter without inspecting the task's property types:
 
 ```json
@@ -987,10 +1003,9 @@ separated list of environment variable names whose current values are captured.
 Without it, action environments are empty; the engine's entire ambient
 environment is not implicitly persisted.
 
-Start with one reusable console application, launched in a fresh process for
-each action. It loads a pinned managed task, binds supported parameter types,
-reconstructs items and metadata, applies explicit execution context, and
-executes one invocation.
+By default the host starts in a fresh process for each action. It loads a
+pinned managed task, binds supported parameter types, reconstructs items and
+metadata, applies explicit execution context and stages file access.
 
 The host may use `Microsoft.Build.Framework` and task utilities, but not the
 `Microsoft.Build` engine. A small `IBuildEngine` compatibility implementation
@@ -1002,6 +1017,41 @@ False results, exceptions, logged errors, or missing required output files
 produce nonzero exit codes and useful diagnostics. Checking required outputs
 is not an audit for undeclared I/O. Ninja blocks dependents after failure;
 already-running independent commands may finish.
+
+### Persistent tasks
+
+`Persistant` is an invocation attribute, not a task parameter. Construction
+expands it as `true` or `false`, removes it before serialization and rejects it
+on zero-I/O tasks, `DeclaredExec` and hosted tools. `false` retains single-use
+execution. `true` requires a declared-I/O `ITask` implementing
+`IMultiThreadableTask` and marked `MSBuildMultiThreadableTask`. The worker
+checks these contracts before construction of the task. It runs outside the
+sandbox on logical paths, so `MSBuildActionSandboxLauncher` and persistent
+tasks cannot be combined. The executor still tracks each invocation's inputs,
+outputs, manifest and tools independently.
+
+Genbuild passes `MSBuildActionTaskClient` as a global absolute path to a
+Native AOT executable. Standalone MSBuild without this property runs the
+same client code through `MSBuild.ActionTaskHost.dll`. On execution, the
+client uses a current-user-only pipe scoped to the toolset and a digest of
+the paths and contents of the runtime host, managed host, task assembly and
+tracked adjacent dependencies. This works even when the graph outlives the
+generator or a tool changes in place. A mutex serializes cold starts.
+
+One connection carries one manifest path, diagnostics and completion. A client
+may reconnect before submission, never afterwards. The worker can run requests
+concurrently against the loaded assembly. Each gets a new task instance,
+`TaskEnvironment`, scratch directory and logging context. Client disconnect
+cancels that request, calling `ICancelableTask.Cancel` when available.
+The worker moves old outputs aside before execution and restores them if the
+task fails or omits a required file. It exits after two idle minutes or drains
+active requests on the client's `--shutdown`.
+
+The first consumer is shared C# compilation. `FormatCsc` prepares the
+deterministic arguments and footprint without I/O; the worker runs `Csc`,
+which speaks Roslyn's normal protocol to a separate `VBCSCompiler` server.
+`UseSharedCompilation=false` or `--enforce-reads` selects a direct compiler
+process instead. VB always uses the direct path.
 
 ## Sandbox enforcement (deferred)
 
@@ -1486,8 +1536,8 @@ every declared output must exist on success. Inputs are existing external
 regular files or required outputs of predecessor actions; generated inputs
 need not exist during construction.
 
-`DeclaredExec` additionally supports one process-owned generated-source tree,
-as the compiler produces, through `DeclaredOutputTrees`: an absolute root with
+`DeclaredExec` and persistent `Csc` additionally support one compiler-owned
+generated-source tree through `DeclaredOutputTrees`: an absolute root with
 `ArchiveFile`, `DyndepFile` and `ReceiptFile` metadata. Archive and dyndep are
 regular compiler outputs; a separate materializer owns the root, receipt and
 dynamic members. All paths are disjoint from other owned outputs, inputs and

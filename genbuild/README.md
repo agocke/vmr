@@ -2,7 +2,7 @@
 
 Experimental MSBuild action-graph compiler. Restore prepares dependencies and
 captures discovery inputs; a separate hardened Build emits a BuildXL graph (or,
-optionally, Ninja) of independent task-host actions. MSBuild does not execute
+optionally, Ninja) of independent actions. MSBuild does not execute
 those actions.
 
 The output is a framework-dependent app, not an SDK distribution. It includes
@@ -20,9 +20,12 @@ dotnet msbuild genbuild/genbuild.proj -m:1 -nr:false -bl:{}
 ```
 
 This builds the selected MSBuild, SDK-task, Roslyn, SourceLink, NuGet, and Arcade
-target-framework task sources, including the source-built C# and VB compilers, and
-assembles the app in `artifacts/bin/genbuild/Release/`. It does not build the full
-SDK, templates, workloads, or a runtime.
+target-framework task sources, including the C# and VB compilers and
+`VBCSCompiler`, and assembles the app in `artifacts/bin/genbuild/Release/`.
+On Unix the build also publishes a small [Native AOT client](task-client)
+for the build machine's RID, so it needs the Native AOT linker prerequisites.
+Only the client is native; the app, task host and compiler server use an
+external runtime. The build does not produce the full SDK, templates or workloads.
 
 `genbuild.proj` is the complete build entry point. `genbuild.csproj` only compiles
 the CLI; building that project alone does not assemble its toolset.
@@ -94,6 +97,7 @@ dotnet msbuild genbuild/genbuild.proj -t:PackGenBuildTool \
 
 The `Microsoft.DotNet.GenBuild` package exposes the `genbuild` command and
 contains the assembled MSBuild engine, SDK/tasks, compilers, and action hosts.
+Use it on the build machine's OS and architecture to match the Native AOT client.
 Install it from the generated local package feed with:
 
 ```sh
@@ -157,9 +161,12 @@ executed with `ninja -C path -f obj/genbuild/build.ninja`. To choose another
 graph path, pass `-p:MSBuildEmitActionGraph=/absolute/path/<name>`; a `.dsc`
 extension selects BuildXL and any other extension selects Ninja.
 
-BuildXL monitors every action's file accesses and fails on undeclared reads or
+By default BuildXL monitors file accesses and fails on undeclared reads or
 writes, with content-addressed incrementality: deleted outputs are restored from
-its cache. Ninja is timestamp based and has the generated `clean` target below.
+its cache. [Persistent task actions](#persistent-tasks), including shared C#
+compilations, and `DeclaredExec` with `Sandbox="none"` rely on trusted
+declarations instead of monitoring.
+Ninja is timestamp based and has the generated `clean` target below.
 See the [graph contract](../src/msbuild/documentation/specs/proposed/hardened-static-graph.md#buildxl-graph).
 
 On the runtime managed-libraries Release/net11.0/linux-x64 profile, BuildXL
@@ -373,7 +380,7 @@ with [`DeclaredExec`](tasks/DeclaredExec.cs). Unlike `Exec`, it has no shell:
 argument and nonempty `ResponseFileCommands` becomes a final UTF-8 `@file`.
 `EnvironmentVariables` are added to an otherwise empty environment. The
 process runs in the project directory, a nonzero exit code fails it and it
-returns no values. The compiler targets use this pattern:
+returns no values. The compiler targets use this pattern for isolated compilation:
 
 ```xml
 <FormatCsc DeclaredInputs="" DeclaredOutputs="" ...>
@@ -387,6 +394,12 @@ returns no values. The compiler targets use this pattern:
               DeclaredInputs="$(DOTNET_HOST_PATH);@(_CompilerToolInput);@(_HardenedCscInput)"
               DeclaredOutputs="@(_HardenedCscOutput)" />
 ```
+
+Omit `Sandbox` or leave it empty for normal executor behavior. For a trusted
+program, `Sandbox="none"` skips BuildXL file monitoring or Ninja's optional
+Landlock launcher for just that invocation. The declared files still define
+dependencies and outputs. Undeclared reads can cause stale cache hits. This
+setting does not start a worker or change how long the program runs.
 
 Graph construction lowers `GenBuild.Tasks.DeclaredExec` by its registered
 type name and never loads it; the toolset's [GenBuild.tasks](toolset/GenBuild.tasks)
@@ -412,12 +425,10 @@ distinct input and output paths. For example, an XML transformation declares
 the template and configuration as inputs and the generated XML as its output.
 The tool can parse the XML during execution without reading it in the formatter.
 
-Both backends run C#, VB (including satellites) and runtime library trimming
-directly through `dotnet`, with unquoted argument values and a content-addressed
-UTF-8 `@response` file under `<graph>.actions/`. Neither the formatter assembly
-nor a task invocation manifest is an implicit tool input. The compiler emits
-generated sources as an archive; separate tree utilities index and materialize
-it without loading any task.
+Both backends run isolated C#, VB and runtime library trimming directly
+through `dotnet`, with unquoted argument values and a content-addressed UTF-8
+`@response` file under `<graph>.actions/`. Neither the formatter assembly nor
+a task invocation manifest is an implicit tool input for these direct commands.
 
 Hosted tools receive `@<digest>.json` invocation manifests; `.rsp` is reserved
 for CLI response files. Direct tools write their own outputs. BuildXL monitors
@@ -427,11 +438,59 @@ and fresh output files. The launcher grants read/write opens on those exact
 files without exposing previous contents or siblings and restores prior outputs
 if the process fails or leaves an output unproduced.
 
-Unmigrated file tasks still use the action host. No worker process is required.
+## Persistent tasks
+
+Use `Persistant="true"` on an execution-phase DeclaredIO task to reuse the
+managed action host across invocations. The spelling is part of the graph
+syntax, not a property to implement on the task. It isn't valid on zero-I/O
+construction tasks, hosted tools or `DeclaredExec`. `Sandbox="none"` on
+`DeclaredExec` changes isolation only, not process lifetime.
+
+For example, [shared C# compilation](../src/roslyn/src/Compilers/Core/MSBuildTask/Microsoft.CSharp.Core.targets)
+uses the same `FormatCsc` outputs as isolated compilation:
+
+```xml
+<Csc Persistant="true" UseSharedCompilation="true" NoConfig="true"
+     DotNetHost="$(DOTNET_HOST_PATH)"
+     PreparedResponseFileCommands="$(_HardenedCscResponse)"
+     DeclaredInputs="$(DOTNET_HOST_PATH);@(_CompilerToolInput);@(_CompilerAnalyzerDependency);@(_HardenedCscInput)"
+     DeclaredOutputs="@(_HardenedCscOutput)"
+     DeclaredOutputTrees="@(_HardenedCscTree)" />
+```
+
+Each invocation is still a separate BuildXL pip or Ninja edge. When it needs
+to run, `MSBuild.ActionTaskClient` connects to a compatible worker or starts
+one. The client sends the invocation manifest path and relays diagnostics
+and exit status. No daemon or graph generator needs to be running first.
+The worker reuses loaded assemblies, **not** task instances: each request
+gets its own `TaskEnvironment`, project directory, scratch and log. Tasks
+must implement `IMultiThreadableTask` and carry both `MSBuildDeclaredIOTask`
+and `MSBuildMultiThreadableTask`. Requests can overlap; never depend on the
+process working directory, environment or a prior request's outputs.
+
+Workers run **unsandboxed** on logical paths. Both executors trust the
+declared footprint; missing inputs can cause stale cache hits. The worker
+checks required outputs and moves prior files aside so they cannot mask
+missing writes. It restores them on a failed task. Explicit read enforcement
+rejects persistent tasks and selects isolated C# compilation.
+
+The client scopes worker reuse to the user and toolset and fingerprints the
+runtime host, managed host, task assembly and tracked dependencies when the
+action runs. Workers exit after two idle minutes. `Csc` itself is the
+compiler client: it contacts the separate Roslyn `VBCSCompiler` server,
+with the usual command-line fallback. Both backends can share these processes.
+Before replacing the toolset in place, stop both from the same empty
+environment as the actions. For the default app built from the VMR root:
+
+```sh
+toolset="$PWD/artifacts/bin/genbuild/Release/toolset"
+env -i "$toolset/action-host/MSBuild.ActionTaskClient" --shutdown
+env -i "$(command -v dotnet)" exec --roll-forward Major "$toolset/Roslyn/bincore/VBCSCompiler.dll" -shutdown
+```
 
 ## Action-host staged file access
 
-The action host stages its task invocations by default using `FileStagingContext`.
+For nonpersistent task invocations the action host uses `FileStagingContext`.
 Tasks retain their logical
 parameters, item identities, metadata and `TaskEnvironment.GetAbsolutePath`
 results. At actual file-access boundaries, task implementations use
@@ -439,7 +498,7 @@ results. At actual file-access boundaries, task implementations use
 declarations and supplies physical execution-root paths. Ordinary MSBuild
 execution resolves these APIs to the original absolute paths.
 
-The common contract requires
+The staged contract requires
 `MSBuildDeclaredIOTask(SandboxVersion = 1)` and `IMultiThreadableTask`; the managed
 host rejects unmigrated contracts before constructing tasks, without an
 unstaged fallback. Zero-I/O construction selectors still need their explicit
@@ -473,8 +532,12 @@ enforcement.
 
 The Linux app build also compiles `toolset/read-sandbox/genbuild-landlock`
 using `GenBuildCCompiler` (default `cc`). The experimental
-`genbuild build <project> --backend ninja --enforce-reads` option wraps every
-task and direct tool command with this launcher. It applies only to Ninja graphs:
+`genbuild build <project> --backend ninja --enforce-reads` option wraps
+tasks and direct tool commands with this launcher, except `DeclaredExec`
+invocations that explicitly set `Sandbox="none"`. It also sets
+`UseSharedCompilation=false`: a compiler server started inside one action's
+Landlock domain would confine later compilations to that action's reads.
+The launcher applies only to Ninja graphs:
 BuildXL already reports undeclared reads and blocks undeclared writes, and it
 would block the launcher's staging writes. The launcher requires explicit global construction inputs
 `MSBuildActionSandboxReadFiles`, `MSBuildActionSandboxExecutableFiles` and,
@@ -546,7 +609,7 @@ server or node reuse. Restore and ordinary Build use `-m:N`; hardened graph
 generation uses one construction node. BuildXL uses its interposing sandbox
 (`/enableLinuxEBPFSandbox-`); Ninja runs without `--enforce-reads`. The host is
 a shared 32-CPU Linux machine, so the ordinary `-m:8` spread reflects external
-load; this is not a developer-default compiler-server comparison.
+load. Developer defaults are compared separately below.
 
 genbuild no-op and edit timings reuse the generated graph. Regenerating it
 takes 159 seconds for either backend, so a fresh-process no-op that reconstructs
@@ -568,6 +631,73 @@ across job counts and rounds, and between ordinary roots. Between ordinary and
 genbuild outputs, 876 match; the four `System.Security.Cryptography.dll` copies
 differ in raw IL, the file-local-type token case previously shown to match
 after normalizing metadata tokens.
+
+### Stock MSBuild with developer defaults
+
+To estimate how developer builds would change, upstream runtime (`baa2aa16da0`,
+without this branch's changes) was built with its pinned SDK
+(`11.0.100-rc.1.26420.103`) and plain `dotnet build`: implicit restore, the
+compiler server and node reuse. Only the workload properties above and `-m`
+were set. Reusable nodes and compiler servers were stopped and outputs removed
+before each cold build; the no-op and edit builds reuse them. Seconds are
+medians of three alternating rounds with a warm private package cache, measured
+on the same host a few hours after the genbuild rows (not interleaved with them):
+
+| Mode | Cold build (with restore) | No-op | One-file edit |
+|---|---:|---:|---:|
+| Stock `dotnet build -m:8` | 281.6 (278.0–282.1) | 42.1 | 49.4 |
+| Stock `dotnet build -m:16` | 233.4 (230.3–246.6) | 35.3 | 42.6 |
+| Stock `dotnet build` (all 32 CPUs) | 224.3 (217.0–229.8) | 33.2 | 39.6 |
+
+All 500 compilations used the compiler server. Cumulative `Csc` task time in a
+`-m:8` cold build is 68 seconds with the server and 1,080 seconds in the ordinary
+`-m:8` build above, which, like isolated genbuild actions, starts a compiler
+process per compilation. Toolset, node-reuse and branch differences between
+those two builds are not isolated. Stock outputs have the same 3,229 paths as
+genbuild and are byte-identical across stock runs; 1,465 files match genbuild's
+bytes. The rest are DLLs/PDBs from a different compiler build and source root,
+plus three ILLink `deps.json`/`runtimeconfig.json` files that record different
+task and SDK runtime versions.
+
+Against these developer defaults, genbuild without the compiler server, as in
+the table above, has cold builds 1.5–1.6 times slower at the same job counts;
+restore and graph generation alone take about 194 seconds. Graph-reusing builds
+are faster: one-file edits by 1.9–2.2 times (BuildXL) and 3.2–3.6 times (Ninja),
+and no-ops by about 4 times (BuildXL) and over 100 times (Ninja). The compiler
+server narrows the cold gap and widens the edit advantage; see below.
+
+### genbuild with the compiler server (historical direct client)
+
+These measurements used a fresh `csc.dll /shared` client per C# action,
+**not** the Native AOT client and persistent `Csc` task host. The same
+profile, frozen app and warm package cache were measured with the server
+and, as a matched control, without it.
+Seconds are medians of three alternating rounds, with observed ranges:
+
+| Mode | Restore | Graph generation | Execution | Total | No-op | One-file edit |
+|---|---:|---:|---:|---:|---:|---:|
+| BuildXL `/maxProc:8`, no server | 32.6 | 159.1 | 257.4 (256.0–260.1) | 448.6 (448.2–449.1) | 9.4 | 22.5 |
+| BuildXL `/maxProc:8`, server | 32.5 | 163.3 | 143.1 (139.9–144.2) | 339.1 (326.3–340.5) | 9.5 | 16.2 |
+| Ninja `-j8`, no server | 32.9 | 157.6 | 245.5 (243.3–250.8) | 436.1 (431.5–445.6) | 0.2 | 13.9 |
+| Ninja `-j8`, server | 32.6 | 156.0 | 127.1 (124.4–129.9) | 316.6 (311.4–320.8) | 0.2 | 7.0 |
+| BuildXL `/maxProc:16`, server | 28.8 | 157.3 | 108.0 (105.2–110.0) | 294.0 (290.6–297.3) | 9.3 | 15.9 |
+| Ninja `-j16`, server | 30.0 | 158.6 | 86.3 (86.3–86.4) | 275.0 (271.6–276.5) | 0.2 | 7.0 |
+
+All 499 C# compilations, including 143 generator satellite assemblies, used one
+server per run; the VB compilation did not. The server was stopped before each
+cold build and reused by the no-op and edit builds. Every configuration built
+in the same output root, removed afterwards, so all 18 published inventories
+(3,229 files) are byte-identical: with and without the server, and between
+BuildXL and Ninja. Server-mode BuildXL no-ops still hit the cache for all 5,322
+pips, and the edit still reruns 44. The no-server rows are within 2% of the
+table above.
+
+Against the stock developer defaults, measured the previous day rather than
+interleaved, these cold builds were 1.1–1.3 times slower at the same
+job counts, and restore plus graph generation, about 190 seconds, exceeds
+execution. One-file edits are 2.7–3.0 times faster (BuildXL) and 6.1–7.1 times
+faster (Ninja). No-ops remain about 4 times faster (BuildXL) and over 100 times
+faster (Ninja).
 
 ## Linux read audit
 
@@ -1101,8 +1231,9 @@ source writing together through
 [`GenerateSatelliteAssemblySource`](../src/sdk/src/Tasks/Microsoft.NET.Build.Tasks/GenerateSatelliteAssemblySource.cs).
 It composes the existing `GetAssemblyAttributes` and `WriteCodeFragment` tasks,
 preserving authored attributes, parent-derived values, culture and escaping.
-Hardened satellite compilation and publication use `FormatCsc`/`CompileCsc` and
-`CopyFiles`; ordinary extraction, compilation and copy behavior remain unchanged.
+Hardened satellites use `FormatCsc` followed by the same shared `Csc` or
+isolated `DeclaredExec` as primary compilations, then `CopyFiles`. Ordinary
+extraction, compilation and copy behavior remain unchanged.
 The app stages `Microsoft.Build.Tasks.Core` and `System.CodeDom` beside the SDK
 tasks; the existing tool-directory input inventory tracks both for Ninja
 invalidation. No runtime is bundled.
@@ -1127,8 +1258,9 @@ The profile excludes CoreLib compilation, and repeated Ninja has no work.
 C# compiler retains the configured logical generated-source paths, including
 analyzer-config matching, `CallerFilePath` and embedded PDB documents, while
 persisting a deterministic ZIP instead of writing the tree during compilation.
-After successful compilation, `--write-dyndep` indexes the archive and a
-separate materializer publishes the tree and its ownership receipt. Missing files
+After successful compilation, the persistent task host or a separate
+`--write-dyndep` action indexes the archive. An independent materializer
+publishes the tree and its ownership receipt. Missing files
 are recovered from the archive without recompilation; changed hints prune only
 previously owned files, and zero generated sources publish a real empty directory.
 Unowned files, symlinks and invalid archive/receipt paths are rejected. Ordinary
@@ -1291,8 +1423,8 @@ SourceLink generation composes zero-I/O `FormatSourceLink` with the same
 output. Empty hardened mappings clear the compiler's SourceLink argument and
 emit no file action; stale JSON remains unreferenced rather than being deleted.
 Ordinary builds retain their comparison and deletion behavior.
-Hardened C#/VB compilation composes zero-I/O `FormatCsc`/`FormatVbc` with
-`DeclaredExec`, leaving ordinary `Csc`/`Vbc` unchanged. Build imports the
+Hardened C#/VB compilation starts with zero-I/O `FormatCsc`/`FormatVbc`,
+leaving ordinary `Csc`/`Vbc` execution unchanged. Build imports the
 packaged `CompilerInputs.props` tool catalog and selects analyzer companions from
 acquired package/framework inventories and explicit `AnalyzerDependency` items.
 No per-project compiler manifest or tool-directory discovery is needed.
@@ -1302,13 +1434,19 @@ generated-source and output paths, including the PE's CodeView PDB path.
 Analyzer/generator assemblies and dependencies, configuration and additional
 files are declared inputs. Their nominal compiler-input-only contract is trusted;
 enforcement is deferred, without per-plugin gates. The action runs an explicit
-compiler on the external runtime, without compiler servers, inherited compiler
+compiler on the external runtime, without inherited compiler
 environment, default response files, installation searches or output caches.
 Portable and embedded PDBs, reference assemblies, resources and explicit
 documentation inputs and compiler-owned generated-source trees are supported.
 User response files, arbitrary directory outputs/inputs, native PDBs, rulesets,
 SARIF output, app-config and machine-key-container
 modes remain explicitly unsupported.
+When `UseSharedCompilation` is true, the SDK default, primary and satellite
+C# compilations run as [persistent tasks](#persistent-tasks). Roslyn keys
+its server by compiler directory and user, not the worker's tool fingerprint.
+`-p:UseSharedCompilation=false` or `--enforce-reads` selects direct
+`DeclaredExec` with the executor's normal sandbox policy. VB always runs directly.
+
 Genbuild runs [WriteDepsFile](sdk-tools/WriteDepsFile.cs) through ToolHost,
 not MSBuild. [GenBuild.SdkTools.props](sdk-tools/GenBuild.SdkTools.props)
 lists the toolset DLLs used both to compile the writer and as declared inputs

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PublishAot>true</PublishAot>
+    <SelfContained>true</SelfContained>
+    <UseAppHost>true</UseAppHost>
+    <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <OptimizationPreference>Size</OptimizationPreference>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/msbuild/src/MSBuild.ActionTaskHost/TaskClient.cs" Link="TaskClient.cs" />
+  </ItemGroup>
+  <Target Name="InstallTaskClient" AfterTargets="Publish" Condition="'$(GenBuildToolsetDirectory)' != ''">
+    <Copy SourceFiles="$(PublishDir)$(AssemblyName)" DestinationFolder="$(GenBuildToolsetDirectory)action-host/" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

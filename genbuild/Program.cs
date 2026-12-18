@@ -7,7 +7,7 @@ if (args is ["--help"] or ["-h"] or [])
     Console.WriteLine("restore: prepare dependencies and capture graph inputs.");
     Console.WriteLine("build: emit a BuildXL graph, obj/genbuild/config.dsc, without executing its actions.");
     Console.WriteLine("build <project> --backend ninja: emit obj/genbuild/build.ninja instead.");
-    Console.WriteLine("build <project> --backend ninja --enforce-reads: require the packaged Linux read sandbox and explicit execution-image properties.");
+    Console.WriteLine("build <project> --backend ninja --enforce-reads: require the packaged Linux read sandbox and explicit execution-image properties; C# compilations do not use the compiler server.");
     return args.Length == 0 ? 1 : 0;
 }
 
@@ -92,6 +92,7 @@ try
         start.ArgumentList.Add("--hardened-graph");
         start.ArgumentList.Add($"-p:MSBuildEmitActionGraph={graph}");
         start.ArgumentList.Add($"-p:MSBuildActionTaskHost={Path.Combine(toolset, "action-host", "MSBuild.ActionTaskHost.dll")}");
+        start.ArgumentList.Add($"-p:MSBuildActionTaskClient={Path.Combine(toolset, "action-host", "MSBuild.ActionTaskClient")}");
         start.ArgumentList.Add($"-p:MSBuildActionToolHost={Path.Combine(toolset, "tool-host", "GenBuild.ToolHost.dll")}");
         start.ArgumentList.Add($"-p:MSBuildActionDotNetHost={host}");
     }
@@ -110,6 +111,8 @@ try
         }
 
         start.ArgumentList.Add($"-p:MSBuildActionSandboxLauncher={launcher}");
+        // A compiler server started inside one action's Landlock domain would confine later compilations to its reads.
+        start.ArgumentList.Add("-p:UseSharedCompilation=false");
     }
 
     start.Environment["DOTNET_HOST_PATH"] = host;
