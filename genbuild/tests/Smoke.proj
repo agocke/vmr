@@ -6,7 +6,8 @@
     <GenBuildRoslynArtifactsDirectory Condition="'$(GenBuildRoslynArtifactsDirectory)' == ''">$(MSBuildThisFileDirectory)../../src/roslyn/artifacts/</GenBuildRoslynArtifactsDirectory>
     <_TestDirectory>$(MSBuildThisFileDirectory)../../artifacts/obj/genbuild-smoke/$([System.Guid]::NewGuid())/with spaces/</_TestDirectory>
     <_App>&quot;$(GenBuildTestHost)&quot; &quot;$(GenBuildApp)&quot;</_App>
-    <_App Condition="'$(OS)' != 'Windows_NT'">env DOTNET_HOST_PATH=&quot;$(GenBuildTestHost)&quot; $(_App)</_App>
+    <!-- Match the graph actions' compiler mutex namespace. Otherwise ordinary builds can start a second server on the same socket. -->
+    <_App Condition="'$(OS)' != 'Windows_NT'">env -u XDG_RUNTIME_DIR DOTNET_HOST_PATH=&quot;$(GenBuildTestHost)&quot; $(_App)</_App>
     <!-- The interposing sandbox works whether or not the BuildXL package deploys its eBPF runner. -->
     <GenBuildBxlArguments Condition="'$(GenBuildBxlArguments)' == ''">/server- /enableLinuxEBPFSandbox- /logOutput:FullOutputOnError</GenBuildBxlArguments>
     <_AppDirectory>$([System.IO.Path]::GetDirectoryName('$(GenBuildApp)'))</_AppDirectory>

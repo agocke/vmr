@@ -550,6 +550,9 @@ pass those same `NAME=value` assignments, for example
 `stop_genbuild_servers "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"` if that value has
 not changed. Dropping `XDG_RUNTIME_DIR` can make Roslyn report success without
 finding the server. Leave variables that were unset at launch unset.
+Use the same `XDG_RUNTIME_DIR` for ordinary and graph builds that share a
+toolset: different values can put their mutexes in separate namespaces while
+both servers use the same socket.
 
 ## Action-host staged file access
 
