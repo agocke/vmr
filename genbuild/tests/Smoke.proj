@@ -273,6 +273,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <CallTarget Targets="TestRuntimeLibraryTestHostLayout" />
     <CallTarget Targets="TestResourceMetadata" />
     <CallTarget Targets="TestRuntimeResourceCompilation" />
+    <CallTarget Targets="TestGlobalUsings" />
     <CallTarget Targets="TestInternalsVisibleTo" />
     <CallTarget Targets="TestRuntimeGenAPI" />
     <CallTarget Targets="TestRuntimeForwardedTypes" />
@@ -2498,6 +2499,32 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
                       Exists('$(_ResourceMetadataRoot)%(_ResourceMetadataRejected.Identity).ninja') or Exists('$(_ResourceMetadataRoot)%(_ResourceMetadataRejected.Identity).ninja.actions') or
                       Exists('$(_ResourceMetadataRoot)%(_ResourceMetadataRejected.Identity).txt') or Exists('$(_ResourceMetadataRoot)missing')"
            Text="Source-dependent naming and machine-backed signing must fail explicitly without partial graphs or execution." />
+  </Target>
+  <Target Name="TestGlobalUsings">
+    <PropertyGroup>
+      <_GlobalUsingsRoot>$(_TestDirectory)global-usings/</_GlobalUsingsRoot>
+      <_GlobalUsingsGraph>$([System.IO.Path]::GetFullPath('$(_GlobalUsingsRoot)build.ninja'))</_GlobalUsingsGraph>
+      <_GlobalUsingsHostOS Condition="$([MSBuild]::IsOSPlatform('Windows'))">windows</_GlobalUsingsHostOS>
+      <_GlobalUsingsHostOS Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</_GlobalUsingsHostOS>
+      <_GlobalUsingsHostOS Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx</_GlobalUsingsHostOS>
+      <_GlobalUsingsHostOS Condition="$([MSBuild]::IsOSPlatform('FreeBSD'))">freebsd</_GlobalUsingsHostOS>
+      <_GlobalUsingsArguments>-p:DirectoryBuildPropsPath=&quot;$(_GlobalUsingsRoot)Directory.Build.props&quot; -p:DirectoryBuildTargetsPath=&quot;$(_GlobalUsingsRoot)Directory.Build.targets&quot; -p:DirectoryPackagesPropsPath=&quot;$(_GlobalUsingsRoot)Directory.Packages.props&quot; -p:MSBuildGraphHostOS=$(_GlobalUsingsHostOS)</_GlobalUsingsArguments>
+    </PropertyGroup>
+    <MakeDir Directories="$(_GlobalUsingsRoot)" />
+    <WriteLinesToFile File="$(_GlobalUsingsRoot)Directory.Build.props" Lines="&lt;Project /&gt;" Overwrite="true" />
+    <WriteLinesToFile File="$(_GlobalUsingsRoot)Directory.Build.targets" Lines="&lt;Project /&gt;" Overwrite="true" />
+    <WriteLinesToFile File="$(_GlobalUsingsRoot)Directory.Packages.props" Lines="&lt;Project /&gt;" Overwrite="true" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)HelloWorld.csproj;$(MSBuildThisFileDirectory)HelloWorld.cs" DestinationFolder="$(_GlobalUsingsRoot)" />
+    <Exec Command="$(_App) restore &quot;$(_GlobalUsingsRoot)HelloWorld.csproj&quot; $(_GlobalUsingsArguments)" />
+    <Exec Command="$(_App) build &quot;$(_GlobalUsingsRoot)HelloWorld.csproj&quot; $(_GlobalUsingsArguments) -p:MSBuildEmitActionGraph=&quot;$(_GlobalUsingsGraph)&quot;" />
+    <Error Condition="!Exists('$(_GlobalUsingsGraph)') or Exists('$(_GlobalUsingsRoot)obj/Debug/net11.0/HelloWorld.dll') or Exists('$(_GlobalUsingsRoot)bin/Debug/net11.0/HelloWorld.dll')"
+           Text="Global-using graph construction must emit the graph without compiling the project." />
+    <Exec WorkingDirectory="$(_GlobalUsingsRoot)" Command="ninja -f build.ninja" />
+    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_GlobalUsingsRoot)bin/Debug/net11.0/HelloWorld.dll&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_GlobalUsingsOutput" />
+    </Exec>
+    <Error Condition="'@(_GlobalUsingsOutput)' != 'Hello from genbuild.'"
+           Text="The global alias and static using must compile and execute through the action graph." />
   </Target>
   <Target Name="TestRuntimeResourceCompilation">
     <PropertyGroup>

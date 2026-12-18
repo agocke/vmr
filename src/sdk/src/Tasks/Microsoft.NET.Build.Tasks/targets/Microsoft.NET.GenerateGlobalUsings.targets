@@ -38,7 +38,7 @@ Copyright (c) .NET Foundation. All rights reserved.
           AfterTargets="PrepareForBuild"
           Condition="@(Using->Count()) != 0">
 
-    <GenerateGlobalUsings Usings="@(Using)">
+    <GenerateGlobalUsings Usings="@(Using)" DeclaredInputs="" DeclaredOutputs="">
       <Output TaskParameter="Lines" ItemName="_GlobalUsingLines" />
     </GenerateGlobalUsings>
 
@@ -53,7 +53,7 @@ Copyright (c) .NET Foundation. All rights reserved.
       Condition="'$(MSBuildHardenedGraph)' == 'true'"
       File="$(GeneratedGlobalUsingsFile)"
       Lines="@(_GlobalUsingLines)"
-      DeclaredInputs="$(GeneratedGlobalUsingsFile)"
+      DeclaredInputs=""
       DeclaredOutputs="$(GeneratedGlobalUsingsFile)"
       Overwrite="true"
       WriteOnlyWhenDifferent="true" />
