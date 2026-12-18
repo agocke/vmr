@@ -17,4 +17,12 @@
   </ItemGroup>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
   <Import Project="$(MSBuildToolsPath)/Arcade/GenFacades/build/Microsoft.DotNet.GenFacades.targets" />
+  <Target Name="SelectClearVersionCompilerReferences" BeforeTargets="CoreCompile">
+    <!-- The portable PDB records compiler reference order. Compare the rewrite with identical inputs. -->
+    <ItemGroup>
+      <_ClearVersionCompilerReference Include="@(ReferencePathWithRefAssemblies->WithMetadataValue('Filename', 'System.Runtime'))" />
+      <ReferencePathWithRefAssemblies Remove="@(ReferencePathWithRefAssemblies)" />
+      <ReferencePathWithRefAssemblies Include="@(_ClearVersionCompilerReference)" />
+    </ItemGroup>
+  </Target>
 </Project>

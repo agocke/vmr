@@ -838,13 +838,18 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
       <_RuntimeApiCompatRoot>$([MSBuild]::NormalizeDirectory('$(_TestDirectory)', 'runtime-apicompat-reference-files'))</_RuntimeApiCompatRoot>
       <_RuntimeApiCompatLayoutTargets>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '../../src/runtime/eng/libraryLayout.targets'))</_RuntimeApiCompatLayoutTargets>
     </PropertyGroup>
-    <MSBuild Projects="$(MSBuildThisFileDirectory)RuntimeApiCompatReferenceFiles.proj" Targets="Test"
-             Properties="MSBuildHardenedGraph=true;FixtureRoot=$(_RuntimeApiCompatRoot);RuntimeLibraryLayoutTargetsPath=$(_RuntimeApiCompatLayoutTargets);ApiCompatTaskAssembly=$(_AppDirectory)/toolset/Sdks/Microsoft.NET.Sdk/tools/net11.0/Microsoft.DotNet.ApiCompat.Task.dll" />
+    <MakeDir Directories="$(_RuntimeApiCompatRoot)" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)RuntimeApiCompatReferenceFiles.proj" DestinationFolder="$(_RuntimeApiCompatRoot)" />
+    <PropertyGroup>
+      <_RuntimeApiCompatArguments>-p:MSBuildGraphRepositoryRoot=&quot;$(_RuntimeApiCompatRoot)&quot; -p:FixtureRoot=&quot;$(_RuntimeApiCompatRoot)&quot; -p:RuntimeLibraryLayoutTargetsPath=&quot;$(_RuntimeApiCompatLayoutTargets)&quot; -p:ApiCompatTaskAssembly=&quot;$(_AppDirectory)/toolset/Sdks/Microsoft.NET.Sdk/tools/net11.0/Microsoft.DotNet.ApiCompat.Task.dll&quot;</_RuntimeApiCompatArguments>
+    </PropertyGroup>
+    <Exec Command="$(_App) build &quot;$(_RuntimeApiCompatRoot)RuntimeApiCompatReferenceFiles.proj&quot; -t:Test $(_RuntimeApiCompatArguments) -p:MSBuildEmitActionGraph=&quot;$(_RuntimeApiCompatRoot)layout.ninja&quot;" />
     <ItemGroup>
       <_RuntimeApiCompatImplementationPolicy Include="true;false" />
     </ItemGroup>
-    <MSBuild Projects="$(MSBuildThisFileDirectory)RuntimeApiCompatReferenceFiles.proj" Targets="TestReferences"
-             Properties="MSBuildHardenedGraph=true;TestApiCompatInputs=true;ApiCompatUseImplementationReferencesForContract=%(_RuntimeApiCompatImplementationPolicy.Identity);FixtureRoot=$(_RuntimeApiCompatRoot);RuntimeLibraryLayoutTargetsPath=$(_RuntimeApiCompatLayoutTargets);RuntimeResolveContractTargetsPath=$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '../../src/runtime/eng/resolveContract.targets'));ApiCompatTaskAssembly=$(_AppDirectory)/toolset/Sdks/Microsoft.NET.Sdk/tools/net11.0/Microsoft.DotNet.ApiCompat.Task.dll" />
+    <Exec Command="$(_App) build &quot;$(_RuntimeApiCompatRoot)RuntimeApiCompatReferenceFiles.proj&quot; -t:TestReferences $(_RuntimeApiCompatArguments) -p:TestApiCompatInputs=true -p:ApiCompatUseImplementationReferencesForContract=%(_RuntimeApiCompatImplementationPolicy.Identity) -p:RuntimeResolveContractTargetsPath=&quot;$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '../../src/runtime/eng/resolveContract.targets'))&quot; -p:MSBuildEmitActionGraph=&quot;$(_RuntimeApiCompatRoot)references-%(_RuntimeApiCompatImplementationPolicy.Identity).ninja&quot;" />
+    <Error Condition="Exists('$(_RuntimeApiCompatRoot)pack') or Exists('$(_RuntimeApiCompatRoot)products') or Exists('$(_RuntimeApiCompatRoot)direct')"
+           Text="ApiCompat reference queries must not create or require pack or build products." />
   </Target>
 
   <Target Name="TestRuntimeLibraryLayout">
@@ -2750,7 +2755,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
       <_ClearSdkHostOS Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</_ClearSdkHostOS>
       <_ClearSdkHostOS Condition="$([MSBuild]::IsOSPlatform('OSX'))">osx</_ClearSdkHostOS>
       <_ClearSdkHostOS Condition="$([MSBuild]::IsOSPlatform('FreeBSD'))">freebsd</_ClearSdkHostOS>
-      <_ClearSdkArguments>-p:Configuration=Debug -p:CSharpCoreTargetsPath=&quot;$(_AppDirectory)/toolset/Roslyn/Microsoft.CSharp.Core.targets&quot; -p:MSBuildGraphRepositoryRoot=&quot;$(_ClearSdkRoot)&quot; -p:MSBuildGraphHostOS=$(_ClearSdkHostOS)</_ClearSdkArguments>
+      <_ClearSdkArguments>-p:Configuration=Debug -p:CSharpCoreTargetsPath=&quot;$(_AppDirectory)/toolset/Roslyn/Microsoft.CSharp.Core.targets&quot; -p:MSBuildGraphRepositoryRoot=&quot;$(_ClearSdkRoot)&quot; -p:MSBuildGraphHostOS=$(_ClearSdkHostOS) -p:UseSharedCompilation=false -p:Deterministic=true -p:DeterministicSourcePaths=true</_ClearSdkArguments>
     </PropertyGroup>
     <Copy SourceFiles="$(MSBuildThisFileDirectory)GenFacades/ClearVersion.csproj;$(MSBuildThisFileDirectory)GenFacades/Types.cs" DestinationFolder="$(_ClearSdkRoot)action" />
     <Exec Command="$(_App) restore &quot;$(_ClearSdkRoot)action/ClearVersion.csproj&quot; $(_ClearSdkArguments)" />
@@ -2774,7 +2779,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <Copy SourceFiles="$(_ClearSdkRoot)action/obj/Debug/net11.0/Fixture.dll;$(_ClearSdkRoot)action/bin/Debug/net11.0/Fixture.dll;$(_ClearSdkRoot)action/bin/Debug/net11.0/Fixture.pdb;$(_ClearSdkRoot)action/bin/Debug/net11.0/Fixture.xml;$(_ClearSdkRoot)action/obj/Debug/net11.0/ClearRef/Fixture.dll"
           DestinationFiles="$(_ClearSdkRoot)Original.dll;$(_ClearSdkRoot)Independent.dll;$(_ClearSdkRoot)Independent.pdb;$(_ClearSdkRoot)Independent.xml;$(_ClearSdkRoot)Backup.dll" />
     <!-- Reuse the physical source root so ordinary and hardened SourceLink mappings agree. -->
-    <Exec Command="$(_App) restore &quot;$(_ClearSdkRoot)action/ClearVersion.csproj&quot; $(_ClearSdkArguments) -t:Rebuild -p:MSBuildRestoreGraphInputs=false -p:UseSharedCompilation=false -p:DeterministicSourcePaths=true" />
+    <Exec Command="$(_App) restore &quot;$(_ClearSdkRoot)action/ClearVersion.csproj&quot; $(_ClearSdkArguments) -t:Rebuild -p:MSBuildRestoreGraphInputs=false" />
     <Exec Command="$(_ClearVersionVerifier) compare &quot;$(_ClearSdkRoot)Original.dll&quot; &quot;$(_ClearSdkRoot)Independent.dll&quot; &quot;$(_ClearSdkRoot)action/bin/Debug/net11.0/Fixture.dll&quot; &quot;$(_ClearSdkRoot)Backup.dll&quot; &quot;$(_ClearSdkRoot)action/obj/Debug/net11.0/ClearRef/Fixture.dll&quot;" />
     <GetFileHash Files="$(_ClearSdkRoot)Independent.pdb;$(_ClearSdkRoot)action/bin/Debug/net11.0/Fixture.pdb">
       <Output TaskParameter="Items" ItemName="_ClearSdkPdbHash" />
