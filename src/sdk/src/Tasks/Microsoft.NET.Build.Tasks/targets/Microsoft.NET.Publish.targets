@@ -200,7 +200,11 @@ Copyright (c) .NET Foundation. All rights reserved.
     <!-- Ensure there is minimal verbosity output pointing to the publish directory and not just the
          build step's minimal output. Otherwise there is no indication at minimal verbosity of where
          the published assets were copied. -->
-    <Message Importance="High" Text="$(MSBuildProjectName) -> $([System.IO.Path]::GetFullPath('$(PublishDir)'))" />
+    <Message Condition="'$(MSBuildHardenedGraph)' != 'true'" Importance="High"
+             Text="$(MSBuildProjectName) -> $([System.IO.Path]::GetFullPath('$(PublishDir)'))" />
+    <Message Condition="'$(MSBuildHardenedGraph)' == 'true'" Importance="High"
+             Text="$(MSBuildProjectName) -> $([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(PublishDir)'))"
+             DeclaredInputs="" DeclaredOutputs="" />
 
     <ItemGroup>
       <PublishTelemetry Include="PublishReadyToRun" Value="$(PublishReadyToRun)" />
@@ -209,7 +213,7 @@ Copyright (c) .NET Foundation. All rights reserved.
       <PublishTelemetry Include="PublishAot" Value="$(PublishAot)" />
       <PublishTelemetry Include="PublishProtocol" Value="$(PublishProtocol)" />
     </ItemGroup>
-    <AllowEmptyTelemetry EventName="PublishProperties" EventData="@(PublishTelemetry)" />
+    <AllowEmptyTelemetry Condition="'$(MSBuildHardenedGraph)' != 'true'" EventName="PublishProperties" EventData="@(PublishTelemetry)" />
   </Target>
 
   <!-- Don't let project reference resolution build project references in NoBuild case. -->
@@ -275,7 +279,7 @@ Copyright (c) .NET Foundation. All rights reserved.
       <PublishDir Condition="!HasTrailingSlash('$(PublishDir)')">$(PublishDir)\</PublishDir>
     </PropertyGroup>
 
-    <MakeDir Directories="$(PublishDir)" />
+    <MakeDir Condition="'$(MSBuildHardenedGraph)' != 'true'" Directories="$(PublishDir)" />
 
   </Target>
 
@@ -304,7 +308,30 @@ Copyright (c) .NET Foundation. All rights reserved.
                             _CopyResolvedFilesToPublishPreserveNewest;
                             _CopyResolvedFilesToPublishAlways;
                             _CopyResolvedFilesToPublishIfDifferent;
-                            _HandleFileConflictsForPublish" />
+                            _HandleFileConflictsForPublish;
+                            _CopyDeclaredFilesToPublishDirectory" />
+
+  <Target Name="_CopyDeclaredFilesToPublishDirectory"
+          DependsOnTargets="_ComputeResolvedFilesToPublishTypes"
+          Condition="'$(MSBuildHardenedGraph)' == 'true'">
+    <ItemGroup>
+      <_DeclaredPublishCopy Include="@(_ResolvedFileToPublishPreserveNewest);@(_ResolvedFileToPublishAlways);@(_ResolvedFileToPublishIfDifferent)" />
+      <_UnsupportedPublishCopyOption Include="CreateHardLinksForPublishFilesIfPossible" Condition="'$(CreateHardLinksForPublishFilesIfPossible)' == 'true'" />
+      <_UnsupportedPublishCopyOption Include="CreateSymbolicLinksForPublishFilesIfPossible" Condition="'$(CreateSymbolicLinksForPublishFilesIfPossible)' == 'true'" />
+      <_UnsupportedPublishCopyOption Include="OverwriteReadOnlyFiles" Condition="'$(OverwriteReadOnlyFiles)' == 'true'" />
+    </ItemGroup>
+
+    <MSBuildInternalMessage Condition="'@(_DeclaredPublishCopy)' != '' and '@(_UnsupportedPublishCopyOption)' != ''"
+                            ResourceName="General.InvalidValue" FormatArguments="%(_UnsupportedPublishCopyOption.Identity);CopyFiles"
+                            Severity="Error" DeclaredInputs="" DeclaredOutputs="" />
+
+    <CopyFiles Condition="'@(_DeclaredPublishCopy)' != ''"
+               SourceFiles="@(_DeclaredPublishCopy)" DestinationFiles="@(_DeclaredPublishCopy->'$(PublishDir)%(RelativePath)')"
+               DeclaredInputs="@(_DeclaredPublishCopy)" DeclaredOutputs="@(_DeclaredPublishCopy->'$(PublishDir)%(RelativePath)')" />
+    <ItemGroup>
+      <FileWrites Include="@(_DeclaredPublishCopy->'$(PublishDir)%(RelativePath)')" />
+    </ItemGroup>
+  </Target>
 
   <!--
     ============================================================
@@ -314,6 +341,7 @@ Copyright (c) .NET Foundation. All rights reserved.
     ============================================================
     -->
   <Target Name="_IncrementalCleanPublishDirectory"
+          Condition="'$(MSBuildHardenedGraph)' != 'true'"
           DependsOnTargets="_GetCurrentAndPriorPublishFileWrites">
 
     <!-- Subtract list of files produced in the prior publish from list of files produced in this publish. -->
@@ -395,6 +423,7 @@ Copyright (c) .NET Foundation. All rights reserved.
     ============================================================
     -->
   <Target Name="_CopyResolvedFilesToPublishPreserveNewest"
+          Condition="'$(MSBuildHardenedGraph)' != 'true'"
           DependsOnTargets="_ComputeResolvedFilesToPublishTypes"
           Inputs="@(_ResolvedFileToPublishPreserveNewest)"
           Outputs="@(_ResolvedFileToPublishPreserveNewest->'$(PublishDir)%(RelativePath)')">
@@ -426,6 +455,7 @@ Copyright (c) .NET Foundation. All rights reserved.
     ============================================================
     -->
   <Target Name="_CopyResolvedFilesToPublishAlways"
+          Condition="'$(MSBuildHardenedGraph)' != 'true'"
           DependsOnTargets="_ComputeResolvedFilesToPublishTypes">
 
     <!--
@@ -455,6 +485,7 @@ Copyright (c) .NET Foundation. All rights reserved.
     ============================================================
     -->
   <Target Name="_CopyResolvedFilesToPublishIfDifferent"
+          Condition="'$(MSBuildHardenedGraph)' != 'true'"
           DependsOnTargets="_ComputeResolvedFilesToPublishTypes">
 
     <!--
@@ -583,6 +614,7 @@ Copyright (c) .NET Foundation. All rights reserved.
   </PropertyGroup>
 
   <UsingTask TaskName="ResolveOverlappingItemGroupConflicts" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
+  <UsingTask TaskName="ResolvePreparedPublishOverlap" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
 
   <!--
     ============================================================
@@ -647,12 +679,23 @@ Copyright (c) .NET Foundation. All rights reserved.
 
     <!-- Remove conflicting items that appear in both _ResolvedCopyLocalPublishAssets and ResolvedFileToPublish
          to ensure that we don't get duplicate files in the publish output. -->
-    <ResolveOverlappingItemGroupConflicts ItemGroup1="@(_ResolvedCopyLocalPublishAssets->Distinct())"
+    <ResolveOverlappingItemGroupConflicts Condition="'$(MSBuildHardenedGraph)' != 'true'"
+                        ItemGroup1="@(_ResolvedCopyLocalPublishAssets->Distinct())"
                         ItemGroup2="@(ResolvedFileToPublish->Distinct())"
                         PreferredPackages="$(PackageConflictPreferredPackages)">
       <Output TaskParameter="RemovedItemGroup1" ItemName="_ResolvedCopyLocalPublishAssetsRemoved" />
       <Output TaskParameter="RemovedItemGroup2" ItemName="ResolvedFileToPublishRemoved" />
     </ResolveOverlappingItemGroupConflicts>
+
+    <ResolvePreparedPublishOverlap Condition="'$(MSBuildHardenedGraph)' == 'true'"
+                                   ItemGroup1="@(_ResolvedCopyLocalPublishAssets->Distinct())"
+                                   ItemGroup2="@(ResolvedFileToPublish->Distinct())"
+                                   PreferredPackages="$(PackageConflictPreferredPackages)"
+                                   PackageFactsVersion="$(_NuGetConflictFactsVersion)" FileFacts="@(_NuGetConflictFile)"
+                                   ProjectDirectory="$(MSBuildProjectDirectory)" DeclaredInputs="" DeclaredOutputs="">
+      <Output TaskParameter="RemovedItemGroup1" ItemName="_ResolvedCopyLocalPublishAssetsRemoved" />
+      <Output TaskParameter="RemovedItemGroup2" ItemName="ResolvedFileToPublishRemoved" />
+    </ResolvePreparedPublishOverlap>
 
     <ItemGroup>
       <_ResolvedCopyLocalPublishAssets Remove="@(_ResolvedCopyLocalPublishAssetsRemoved)"/>
@@ -778,7 +821,7 @@ Copyright (c) .NET Foundation. All rights reserved.
 
     <JoinItems Left="@(_PublishSatelliteResources)" LeftKey="Culture" LeftMetadata="*"
                Right="$(SatelliteResourceLanguages)" RightKey="" RightMetadata=""
-               ItemSpecToUse="Left">
+               ItemSpecToUse="Left" DeclaredInputs="" DeclaredOutputs="">
       <Output TaskParameter="JoinResult" ItemName="_FilteredPublishSatelliteResources" />
     </JoinItems>
 
@@ -1018,9 +1061,15 @@ Copyright (c) .NET Foundation. All rights reserved.
                               Condition="'%(Compile.CopyToPublishDirectory)'=='Always' or '%(Compile.CopyToPublishDirectory)'=='PreserveNewest' or '%(Compile.CopyToPublishDirectory)'=='IfDifferent'"/>
     </ItemGroup>
 
-    <AssignTargetPath Files="@(_CompileItemsToPublish)" RootFolder="$(MSBuildProjectDirectory)">
+    <AssignTargetPath Condition="'$(MSBuildHardenedGraph)' != 'true'"
+                      Files="@(_CompileItemsToPublish)" RootFolder="$(MSBuildProjectDirectory)">
       <Output TaskParameter="AssignedFiles" ItemName="_CompileItemsToPublishWithTargetPath" />
     </AssignTargetPath>
+    <AssignTargetPathWithProjectDirectory Condition="'$(MSBuildHardenedGraph)' == 'true' and '@(_CompileItemsToPublish)' != ''"
+                                          Files="@(_CompileItemsToPublish)" RootFolder="$(MSBuildProjectDirectory)"
+                                          DeclaredInputs="" DeclaredOutputs="">
+      <Output TaskParameter="AssignedFiles" ItemName="_CompileItemsToPublishWithTargetPath" />
+    </AssignTargetPathWithProjectDirectory>
 
     <ItemGroup>
       <_SourceItemsToCopyToPublishDirectoryAlways KeepMetadata="$(_GCTPDIKeepMetadata)"
@@ -1167,7 +1216,8 @@ Copyright (c) .NET Foundation. All rights reserved.
       the metadata must match ResolvedFileToPublish as the tools modify or remove these items in that
       list to implement their post-processing.
     -->
-    <JoinItems Left="@(_ManagedRuntimeAssembly)" Right="@(ResolvedFileToPublish)" RightMetadata="*">
+    <JoinItems Left="@(_ManagedRuntimeAssembly)" Right="@(ResolvedFileToPublish)" RightMetadata="*"
+               DeclaredInputs="" DeclaredOutputs="">
       <Output TaskParameter="JoinResult" ItemName="_AssemblyToPostprocessOnPublish" />
     </JoinItems>
 
@@ -1560,7 +1610,7 @@ Copyright (c) .NET Foundation. All rights reserved.
     <GetPublishItemsOutputGroupOutputs
       ResolvedFileToPublish="@(ResolvedFileToPublish)"
       PublishDir="$(PublishDir)"
-        >
+      DeclaredInputs="" DeclaredOutputs="">
 
       <Output TaskParameter="PublishItemsOutputGroupOutputs" ItemName="PublishItemsOutputGroupOutputs" />
     </GetPublishItemsOutputGroupOutputs>

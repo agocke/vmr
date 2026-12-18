@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
+    <!-- The analyzer runs in the packaged compiler, not in the net11.0 consumer. -->
+    <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>Conflict.Generator</AssemblyName>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
     <AssemblyVersion Condition="'$(MSBuildProjectName)' == 'High'">1.0</AssemblyVersion>

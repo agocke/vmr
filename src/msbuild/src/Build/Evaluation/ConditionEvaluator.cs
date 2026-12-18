@@ -367,8 +367,8 @@ namespace Microsoft.Build.Evaluation
                                 parsedExpression,
                                 new PartialConditionEvaluationState(
                                     state,
-                                    canExpandExpression!),
-                                canEvaluateFunction!);
+                                    canExpandExpression!,
+                                    canEvaluateFunction!));
                         }
 
                         return parsedExpression.Evaluate(state)
@@ -391,8 +391,7 @@ namespace Microsoft.Build.Evaluation
 
         private static ConditionEvaluationResult EvaluateConditionPartially(
             GenericExpressionNode expression,
-            IConditionEvaluationState state,
-            Func<string, bool> canEvaluateFunction)
+            IConditionEvaluationState state)
         {
             switch (expression)
             {
@@ -400,8 +399,7 @@ namespace Microsoft.Build.Evaluation
                 {
                     ConditionEvaluationResult left = EvaluateConditionPartially(
                         and.LeftChild,
-                        state,
-                        canEvaluateFunction);
+                        state);
                     if (left == ConditionEvaluationResult.KnownFalse)
                     {
                         return ConditionEvaluationResult.KnownFalse;
@@ -409,8 +407,7 @@ namespace Microsoft.Build.Evaluation
 
                     ConditionEvaluationResult right = EvaluateConditionPartially(
                         and.RightChild,
-                        state,
-                        canEvaluateFunction);
+                        state);
                     return left == ConditionEvaluationResult.KnownTrue
                         ? right
                         : right == ConditionEvaluationResult.KnownFalse
@@ -422,8 +419,7 @@ namespace Microsoft.Build.Evaluation
                 {
                     ConditionEvaluationResult left = EvaluateConditionPartially(
                         or.LeftChild,
-                        state,
-                        canEvaluateFunction);
+                        state);
                     if (left == ConditionEvaluationResult.KnownTrue)
                     {
                         return ConditionEvaluationResult.KnownTrue;
@@ -431,8 +427,7 @@ namespace Microsoft.Build.Evaluation
 
                     ConditionEvaluationResult right = EvaluateConditionPartially(
                         or.RightChild,
-                        state,
-                        canEvaluateFunction);
+                        state);
                     return left == ConditionEvaluationResult.KnownFalse
                         ? right
                         : right == ConditionEvaluationResult.KnownTrue
@@ -443,18 +438,12 @@ namespace Microsoft.Build.Evaluation
                 case NotExpressionNode not:
                     return EvaluateConditionPartially(
                         not.LeftChild,
-                        state,
-                        canEvaluateFunction) switch
+                        state) switch
                     {
                         ConditionEvaluationResult.KnownFalse => ConditionEvaluationResult.KnownTrue,
                         ConditionEvaluationResult.KnownTrue => ConditionEvaluationResult.KnownFalse,
                         _ => ConditionEvaluationResult.Deferred,
                     };
-            }
-
-            if (!CanEvaluateFunctions(expression, canEvaluateFunction))
-            {
-                return ConditionEvaluationResult.Deferred;
             }
 
             try
@@ -467,39 +456,6 @@ namespace Microsoft.Build.Evaluation
             {
                 return ConditionEvaluationResult.Deferred;
             }
-        }
-
-        private static bool CanEvaluateFunctions(
-            GenericExpressionNode expression,
-            Func<string, bool> canEvaluateFunction)
-        {
-            if (expression is FunctionCallExpressionNode function)
-            {
-                if (!canEvaluateFunction(function.FunctionName))
-                {
-                    return false;
-                }
-
-                foreach (GenericExpressionNode argument in function.Arguments)
-                {
-                    if (!CanEvaluateFunctions(argument, canEvaluateFunction))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            }
-
-            if (expression is OperatorExpressionNode operation)
-            {
-                return (operation.LeftChild is null ||
-                        CanEvaluateFunctions(operation.LeftChild, canEvaluateFunction)) &&
-                    (operation.RightChild is null ||
-                        CanEvaluateFunctions(operation.RightChild, canEvaluateFunction));
-            }
-
-            return true;
         }
 
         private static ExpressionTreeForCurrentOptionsWithSize FlushCacheIfLargerThanThreshold(
@@ -574,6 +530,8 @@ namespace Microsoft.Build.Evaluation
             /// </summary>
             string ExpandIntoString(string expression);
 
+            void EnsureCanEvaluateFunction(string function);
+
             /// <summary>
             ///     PRE cache
             /// </summary>
@@ -584,7 +542,8 @@ namespace Microsoft.Build.Evaluation
 
         private sealed class PartialConditionEvaluationState(
             IConditionEvaluationState inner,
-            Func<string, bool> canExpandExpression) : IConditionEvaluationState
+            Func<string, bool> canExpandExpression,
+            Func<string, bool> canEvaluateFunction) : IConditionEvaluationState
         {
             public string Condition => inner.Condition;
 
@@ -617,6 +576,14 @@ namespace Microsoft.Build.Evaluation
             {
                 EnsureCanExpand(expression);
                 return inner.ExpandIntoString(expression);
+            }
+
+            public void EnsureCanEvaluateFunction(string function)
+            {
+                if (!canEvaluateFunction(function))
+                {
+                    throw new DeferredConditionEvaluationException();
+                }
             }
 
             private void EnsureCanExpand(string expression)
@@ -656,6 +623,10 @@ namespace Microsoft.Build.Evaluation
             public PropertiesUseTracker PropertiesUseTracker => _expander.PropertiesUseTracker;
 
             public IFileSystem FileSystem { get; }
+
+            public void EnsureCanEvaluateFunction(string function)
+            {
+            }
 
             /// <summary>
             /// Table of conditioned properties and their values.

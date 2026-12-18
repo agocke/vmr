@@ -20,6 +20,8 @@ namespace ILCompiler
             new("--reference", "-r") { CustomParser = result => Helpers.BuildPathDictionary(result.Tokens, false), DefaultValueFactory = result => Helpers.BuildPathDictionary(result.Tokens, false), Description = "Reference file(s) for compilation" };
         public Option<string> OutputFilePath { get; } =
             new("--out", "-o") { Description = "Output file path" };
+        public Option<bool> DirectOutput { get; } =
+            new("--direct-output") { Description = "Write the object directly when the build executor manages output publication" };
         public Option<bool> Optimize { get; } =
             new("--optimize", "-O") { Description = "Enable optimizations" };
         public Option<bool> OptimizeSpace { get; } =
@@ -40,6 +42,8 @@ namespace ILCompiler
             new("--satellite") { DefaultValueFactory = _ => Array.Empty<string>(), Description = "Satellite assemblies associated with inputs/references" };
         public Option<bool> EnableDebugInfo { get; } =
             new("--debug", "-g") { Description = "Emit debugging information" };
+        public Option<string[]> PdbFiles { get; } =
+            new("--pdb-files") { Arity = ArgumentArity.ZeroOrMore, Description = "Limit external symbol lookup to these portable PDB files" };
         public Option<bool> UseDwarf5 { get; } =
             new("--gdwarf-5") { Description = "Generate source-level debug information with dwarf version 5" };
         public Option<bool> NativeLib { get; } =
@@ -196,6 +200,7 @@ namespace ILCompiler
             Arguments.Add(InputFilePaths);
             Options.Add(ReferenceFiles);
             Options.Add(OutputFilePath);
+            Options.Add(DirectOutput);
             Options.Add(Optimize);
             Options.Add(OptimizeSpace);
             Options.Add(OptimizeTime);
@@ -206,6 +211,7 @@ namespace ILCompiler
             Options.Add(FunctionAlignment);
             Options.Add(SatelliteFilePaths);
             Options.Add(EnableDebugInfo);
+            Options.Add(PdbFiles);
             Options.Add(UseDwarf5);
             Options.Add(NativeLib);
             Options.Add(SplitExeInitialization);

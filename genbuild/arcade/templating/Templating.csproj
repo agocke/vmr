@@ -27,8 +27,8 @@
   <ItemGroup>
     <Compile Include="$(_TemplatingSource)*.cs" Exclude="$(_TemplatingSource)MSBuildDeclaredIOTaskAttribute.cs" />
     <Compile Include="$(_TemplatingSource)../../Common/Internal/AbsolutePathExtensions.cs" />
-    <Reference Include="Microsoft.Build.Framework" HintPath="$(_MSBuildFrameworkAssembly)" Private="false" />
-    <Reference Include="Microsoft.Build.Utilities.Core" HintPath="$(_MSBuildUtilitiesAssembly)" Private="false" />
+    <Reference Include="$(_MSBuildFrameworkAssembly)" Private="false" />
+    <Reference Include="$(_MSBuildUtilitiesAssembly)" Private="false" />
     <None Include="$(_TemplatingSource)build/**/*" Pack="true" PackagePath="build/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <Target Name="GetTaskPackageFiles">

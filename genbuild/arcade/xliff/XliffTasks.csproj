@@ -27,8 +27,8 @@
   <ItemGroup>
     <Compile Include="$(_XliffSource)**/*.cs" Exclude="$(_XliffSource)MSBuildDeclaredIOTaskAttribute.cs;$(_XliffSource)obj/**/*.cs;$(_XliffSource)bin/**/*.cs" />
     <Compile Include="$(_XliffSource)../Common/Internal/AbsolutePathExtensions.cs" />
-    <Reference Include="Microsoft.Build.Framework" HintPath="$(_MSBuildFrameworkAssembly)" Private="false" />
-    <Reference Include="Microsoft.Build.Utilities.Core" HintPath="$(_MSBuildUtilitiesAssembly)" Private="false" />
+    <Reference Include="$(_MSBuildFrameworkAssembly)" Private="false" />
+    <Reference Include="$(_MSBuildUtilitiesAssembly)" Private="false" />
     <EmbeddedResource Include="$(_XliffSource)Model/*.xsd" LogicalName="XliffTasks.Model.%(Filename)%(Extension)" />
     <None Include="$(_XliffSource)build/**/*" Pack="true" PackagePath="build/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="$(_XliffSource)buildCrossTargeting/**/*" Pack="true" PackagePath="buildCrossTargeting/%(RecursiveDir)%(Filename)%(Extension)" />

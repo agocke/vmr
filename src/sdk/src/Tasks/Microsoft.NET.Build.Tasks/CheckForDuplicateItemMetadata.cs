@@ -8,6 +8,7 @@ using Microsoft.Build.Framework;
 namespace Microsoft.NET.Build.Tasks
 {
     [MSBuildMultiThreadableTask]
+    [MSBuildDeclaredIOTask]
     public class CheckForDuplicateItemMetadata : TaskBase
     {
         [Required]
@@ -15,6 +16,9 @@ namespace Microsoft.NET.Build.Tasks
 
         [Required]
         public string MetadataName { get; set; }
+
+        public ITaskItem[] DeclaredInputs { get; set; }
+        public ITaskItem[] DeclaredOutputs { get; set; }
 
         [Output]
         public ITaskItem[] DuplicateItems { get; set; }

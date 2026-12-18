@@ -9,10 +9,13 @@ using Microsoft.Build.Utilities;
 namespace Microsoft.NET.Build.Tasks
 {
     [MSBuildMultiThreadableTask]
+    [MSBuildDeclaredIOTask]
     public sealed class GetPublishItemsOutputGroupOutputs : TaskBase
     {
         public ITaskItem[] ResolvedFileToPublish { get; set; }
         public string PublishDir { get; set; }
+        public ITaskItem[] DeclaredInputs { get; set; }
+        public ITaskItem[] DeclaredOutputs { get; set; }
 
         [Output]
         public ITaskItem[] PublishItemsOutputGroupOutputs { get; private set; }

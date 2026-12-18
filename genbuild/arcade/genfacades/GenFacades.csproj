@@ -26,10 +26,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(_GenFacadesSource)*.cs" Exclude="$(_GenFacadesSource)MSBuildDeclaredIOTaskAttribute.cs" />
-    <Reference Include="Microsoft.Build.Framework" HintPath="$(_MSBuildFrameworkAssembly)" Private="false" />
-    <Reference Include="Microsoft.Build.Utilities.Core" HintPath="$(_MSBuildUtilitiesAssembly)" Private="false" />
-    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(_Compiler)Microsoft.CodeAnalysis.dll" Private="false" />
-    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(_Compiler)Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
+    <Reference Include="$(_MSBuildFrameworkAssembly)" Private="false" />
+    <Reference Include="$(_MSBuildUtilitiesAssembly)" Private="false" />
+    <Reference Include="$(_Compiler)Microsoft.CodeAnalysis.dll" Private="false" />
+    <Reference Include="$(_Compiler)Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
     <None Include="$(_GenFacadesSource)build/**/*" Pack="true" PackagePath="build/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <Target Name="GetTaskPackageFiles">

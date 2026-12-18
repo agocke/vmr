@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>GenBuild.BootstrapResxTask</AssemblyName>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <DefineConstants>$(DefineConstants);GENBUILD_BOOTSTRAP</DefineConstants>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../src/arcade/src/Microsoft.DotNet.Arcade.Sdk/src/GenerateResxSource.cs" />
+    <Reference Include="$(MSBuildToolsPath)/Microsoft.Build.Framework.dll" Private="false" />
+    <Reference Include="$(MSBuildToolsPath)/Microsoft.Build.Utilities.Core.dll" Private="false" />
+  </ItemGroup>
+</Project>

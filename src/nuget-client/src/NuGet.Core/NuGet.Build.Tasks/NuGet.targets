@@ -1676,14 +1676,15 @@ Copyright (c) .NET Foundation. All rights reserved.
 
   <!--
     ============================================================
-    Import NuGet.RestoreEx.targets if the MSBuild property 'RestoreEnableStaticGraph'
+    Import NuGet.RestoreEx.targets if the MSBuild property 'RestoreUseStaticGraphEvaluation'
     is 'true'.  This file overrides the Restore target to use MSBuild Static Graph
     to load and evaluate projects which is much faster.
 
     This feature is not supported for NuGet.exe scenarios and NuGet.RestoreEx.targets
-    won't exist in that case.
+    won't exist in that case. Graph input acquisition needs the target-based Restore
+    because it collects per-project requests and writes the prepared inputs.
     ============================================================
   -->
-  <Import Project="NuGet.RestoreEx.targets" Condition="'$(RestoreUseStaticGraphEvaluation)' == 'true' And Exists('NuGet.RestoreEx.targets')" />
+  <Import Project="NuGet.RestoreEx.targets" Condition="'$(RestoreUseStaticGraphEvaluation)' == 'true' And '$(MSBuildRestoreGraphInputs)' != 'true' And Exists('NuGet.RestoreEx.targets')" />
 
 </Project>

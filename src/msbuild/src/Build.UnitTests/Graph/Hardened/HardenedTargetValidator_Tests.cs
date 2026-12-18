@@ -1172,6 +1172,33 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
     }
 
     [Theory]
+    [InlineData("$(OptionalConfig)")]
+    [InlineData("@(OptionalConfigs)")]
+    public void EmptyExistsOperandSkipsOptionalConfigAsInOrdinaryBuild(string operand)
+    {
+        using TestEnvironment environment = TestEnvironment.Create(_output);
+
+        (ProjectInstance ordinaryProject, Lookup validationLookup) = BuildOrdinaryAndValidateHardened(
+            environment,
+            $$"""
+            <Project>
+              <Target Name="Build">
+                <ItemGroup>
+                  <EditorConfigFiles Include="required.globalconfig" />
+                </ItemGroup>
+                <ItemGroup Condition="Exists('{{operand}}')">
+                  <EditorConfigFiles Include="optional.globalconfig" />
+                </ItemGroup>
+              </Target>
+            </Project>
+            """,
+            new Dictionary<string, HardenedTaskClassification>());
+
+        DescribeItemSpecs(ordinaryProject.GetItems("EditorConfigFiles")).ShouldBe(["required.globalconfig"]);
+        DescribeItemSpecs(validationLookup.GetItems("EditorConfigFiles")).ShouldBe(["required.globalconfig"]);
+    }
+
+    [Theory]
     [InlineData("false And Exists('input.txt')")]
     [InlineData("true Or Exists('input.txt')")]
     [InlineData("false And (1 &lt; 'not-a-number')")]

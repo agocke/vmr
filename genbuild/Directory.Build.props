@@ -13,7 +13,8 @@
     <GenBuildRoslynArtifactsDirectory Condition="'$(GenBuildRoslynArtifactsDirectory)' == ''">$(MSBuildThisFileDirectory)../src/roslyn/artifacts/</GenBuildRoslynArtifactsDirectory>
   </PropertyGroup>
   <PropertyGroup Condition="'$(GenBuildAppArtifactsDirectory)' != ''">
-    <BaseIntermediateOutputPath>$(GenBuildAppArtifactsDirectory)obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
-    <BaseOutputPath>$(GenBuildAppArtifactsDirectory)bin/$(MSBuildProjectName)/</BaseOutputPath>
+    <BaseIntermediateOutputPath>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(GenBuildAppArtifactsDirectory)', 'obj', '$(MSBuildProjectName)'))</BaseIntermediateOutputPath>
+    <BaseOutputPath>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(GenBuildAppArtifactsDirectory)', 'bin', '$(MSBuildProjectName)'))</BaseOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
   </PropertyGroup>
 </Project>

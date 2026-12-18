@@ -73,6 +73,29 @@ public sealed class ResolveFrameworkReferences : global::Microsoft.NET.Build.Tas
 
 [MSBuildDeclaredIOTask]
 [MSBuildMultiThreadableTask]
+public sealed class ResolvePreparedRuntimePackAssets : ResolveRuntimePackAssets
+{
+    public string ResourceFactsVersion { get; set; } = "";
+    public ITaskItem[] ResourceFacts { get; set; } = [];
+    public ITaskItem[] PackResources { get; set; } = [];
+    public ITaskItem[] DeclaredInputs { get; set; } = [];
+    public ITaskItem[] DeclaredOutputs { get; set; } = [];
+
+    protected override void ExecuteCore()
+    {
+        try
+        {
+            ExecutePrepared(new(ResourceFactsVersion, ResourceFacts, PackResources, TaskEnvironment));
+        }
+        catch (Exception ex) when (ex is FormatException or System.Xml.XmlException)
+        {
+            Log.LogError(ex.Message);
+        }
+    }
+}
+
+[MSBuildDeclaredIOTask]
+[MSBuildMultiThreadableTask]
 public sealed class ResolveTargetingPackAssets : global::Microsoft.NET.Build.Tasks.ResolveTargetingPackAssets
 {
     protected override void ExecuteCore()

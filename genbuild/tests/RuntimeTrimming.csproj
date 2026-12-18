@@ -28,6 +28,9 @@
     <ParameterGroup>
       <AssemblyPaths ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
       <RootAssemblyNames ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+      <RootDescriptorFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+      <LinkAttributesFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+      <SubstitutionsFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
       <OutputDirectory Required="true" />
       <ExtraArgs />
       <ToolExe />

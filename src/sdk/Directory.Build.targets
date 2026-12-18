@@ -8,11 +8,11 @@
                           or '$(MSBuildProjectName)' == 'Microsoft.DotNet.ApiCompat.Task'
                           or '$(MSBuildProjectName)' == 'Microsoft.NET.Build.Tasks.Tests'
                           or '$(MSBuildProjectName)' == 'Microsoft.DotNet.ApiCompat.Tests')">
-    <Error Condition="!Exists('$(GenBuildMSBuildFrameworkAssembly)')"
+    <Error Condition="'$(MSBuildHardenedGraph)' != 'true' and !Exists('$(GenBuildMSBuildFrameworkAssembly)')"
            Text="GenBuildMSBuildFrameworkAssembly does not exist: $(GenBuildMSBuildFrameworkAssembly)" />
     <ItemGroup>
       <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Build.Framework'" />
-      <Reference Include="Microsoft.Build.Framework" HintPath="$(GenBuildMSBuildFrameworkAssembly)">
+      <Reference Include="$(GenBuildMSBuildFrameworkAssembly)">
         <Private Condition="'$(IsTestProject)' == 'true'">true</Private>
         <Private Condition="'$(IsTestProject)' != 'true'">false</Private>
       </Reference>

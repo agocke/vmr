@@ -28,15 +28,22 @@ namespace Microsoft.NET.Build.Tasks.ConflictResolution
         public ITaskItem?[]? RemovedItemGroup2 { get; set; }
 
         protected override void ExecuteCore()
+            => ResolveConflicts(item => new ConflictItem(item, ConflictItemType.CopyLocal, TaskEnvironment));
+
+        private protected void ResolveConflicts(Func<ITaskItem, ConflictItem> createItem,
+            Action<ConflictItem, ConflictItem>? unresolvedConflict = null)
         {
             var packageRanks = new PackageRank(PreferredPackages);
             var packageOverrides = new PackageOverrideResolver<ConflictItem>(PackageOverrides);
             var conflicts = new HashSet<ConflictItem>();
 
-            var conflictItemGroup1 = GetConflictTaskItems(ItemGroup1, ConflictItemType.CopyLocal);
-            var conflictItemGroup2 = GetConflictTaskItems(ItemGroup2, ConflictItemType.CopyLocal);
+            var conflictItemGroup1 = ItemGroup1?.Select(createItem) ?? Enumerable.Empty<ConflictItem>();
+            var conflictItemGroup2 = ItemGroup2?.Select(createItem) ?? Enumerable.Empty<ConflictItem>();
 
-            using (var conflictResolver = new ConflictResolver<ConflictItem>(packageRanks, packageOverrides, Log))
+            using (var conflictResolver = new ConflictResolver<ConflictItem>(packageRanks, packageOverrides, Log)
+            {
+                UnresolvedConflictPairHandler = unresolvedConflict
+            })
             {
                 var allConflicts = conflictItemGroup1.Concat(conflictItemGroup2);
                 conflictResolver.ResolveConflicts(allConflicts,
@@ -47,11 +54,6 @@ namespace Microsoft.NET.Build.Tasks.ConflictResolution
                 RemovedItemGroup1 = ItemGroup1?.Intersect(conflictItems).ToArray();
                 RemovedItemGroup2 = ItemGroup2?.Intersect(conflictItems).ToArray();
             }
-        }
-
-        private IEnumerable<ConflictItem> GetConflictTaskItems(ITaskItem[]? items, ConflictItemType itemType)
-        {
-            return (items != null) ? items.Select(i => new ConflictItem(i, itemType, TaskEnvironment)) : Enumerable.Empty<ConflictItem>();
         }
     }
 }

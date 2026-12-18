@@ -27,22 +27,20 @@
     <_MSBuildUtilitiesAssembly Condition="'$(GenBuildMSBuildUtilitiesAssembly)' != ''">$(GenBuildMSBuildUtilitiesAssembly)</_MSBuildUtilitiesAssembly>
     <_MSBuildFrameworkAssembly Condition="'$(GenBuildMSBuildFrameworkAssembly)' != ''">$(GenBuildMSBuildFrameworkAssembly)</_MSBuildFrameworkAssembly>
     <_MSBuildFrameworkAssembly Condition="'$(GenBuildMSBuildFrameworkAssembly)' == ''">$([System.IO.Path]::GetDirectoryName('$(_MSBuildUtilitiesAssembly)'))/Microsoft.Build.Framework.dll</_MSBuildFrameworkAssembly>
+    <_NuGetProjectProperties Condition="'$(TargetFrameworksLibrary)' == ''">TargetFrameworks=net10.0</_NuGetProjectProperties>
+    <_NuGetProjectProperties Condition="'$(GenBuildArcadeNuGetArtifactsDirectory)' != ''">$(_NuGetProjectProperties);ArtifactsDirectory=$([MSBuild]::EnsureTrailingSlash('$(GenBuildArcadeNuGetArtifactsDirectory)'))</_NuGetProjectProperties>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Microsoft.DotNet.Arcade.Sdk.Tests" />
     <Compile Include="$(_ArcadeSource)Microsoft.DotNet.Arcade.Sdk/src/*.cs"
              Exclude="$(_ArcadeSource)Microsoft.DotNet.Arcade.Sdk/src/MSBuildDeclaredIOTaskAttribute.cs" />
     <Compile Include="$(_ArcadeSource)Common/Tasks/ExecWithRetries.cs;$(_ArcadeSource)Common/Internal/AbsolutePathExtensions.cs" />
-    <Reference Include="Microsoft.Build" HintPath="$(_Engine)Microsoft.Build.dll" Private="false" />
-    <Reference Include="Microsoft.Build.Framework" HintPath="$(_MSBuildFrameworkAssembly)" Private="false" />
-    <Reference Include="Microsoft.Build.Utilities.Core" HintPath="$(_MSBuildUtilitiesAssembly)" Private="false" />
-    <Reference Include="Microsoft.Build.Tasks.Core" HintPath="$(_Engine)Microsoft.Build.Tasks.Core.dll" Private="false" />
+    <Reference Include="$(_Engine)Microsoft.Build.dll" Private="false" />
+    <Reference Include="$(_MSBuildFrameworkAssembly)" Private="false" />
+    <Reference Include="$(_MSBuildUtilitiesAssembly)" Private="false" />
+    <Reference Include="$(_Engine)Microsoft.Build.Tasks.Core.dll" Private="false" />
     <ProjectReference Include="../../../src/nuget-client/src/NuGet.Core/NuGet.Versioning/NuGet.Versioning.csproj"
-                      AdditionalProperties="TargetFrameworks=net10.0"
-                      Condition="'$(GenBuildArcadeNuGetArtifactsDirectory)' == ''" />
-    <ProjectReference Include="../../../src/nuget-client/src/NuGet.Core/NuGet.Versioning/NuGet.Versioning.csproj"
-                      AdditionalProperties="TargetFrameworks=net10.0;ArtifactsDirectory=$([MSBuild]::EnsureTrailingSlash('$(GenBuildArcadeNuGetArtifactsDirectory)'))"
-                      Condition="'$(GenBuildArcadeNuGetArtifactsDirectory)' != ''" />
+                      AdditionalProperties="$(_NuGetProjectProperties)" />
     <None Include="$(_ArcadeSource)Microsoft.DotNet.Arcade.Sdk/sdk/**/*" Pack="true" PackagePath="sdk/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="$(_ArcadeSource)Microsoft.DotNet.Arcade.Sdk/tools/**/*" Pack="true" PackagePath="tools/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="$(_ArcadeSource)Microsoft.DotNet.Arcade.Sdk/toolset/**/*" Pack="true" PackagePath="toolset/%(RecursiveDir)%(Filename)%(Extension)" />
@@ -58,7 +56,13 @@
       <_SdkVersionLine Include="&lt;MicrosoftTemplateEngineAuthoringTasksVersion&gt;$(MicrosoftTemplateEngineAuthoringTasksVersion)&lt;/MicrosoftTemplateEngineAuthoringTasksVersion&gt;" />
       <_SdkVersionLine Include="&lt;/PropertyGroup&gt;;&lt;/Project&gt;" />
     </ItemGroup>
-    <WriteLinesToFile File="$(TargetDir)DefaultVersions.Generated.props" Lines="@(_SdkVersionLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile Condition="'$(MSBuildHardenedGraph)' != 'true'"
+                      File="$(TargetDir)DefaultVersions.Generated.props" Lines="@(_SdkVersionLine)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile Condition="'$(MSBuildHardenedGraph)' == 'true'"
+                      File="$(TargetDir)DefaultVersions.Generated.props" Lines="@(_SdkVersionLine)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true"
+                      DeclaredInputs="" DeclaredOutputs="$(TargetDir)DefaultVersions.Generated.props" />
   </Target>
   <Target Name="GetTaskPackageFiles">
     <ItemGroup>

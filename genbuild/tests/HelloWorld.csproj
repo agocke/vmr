@@ -3,13 +3,10 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
     <UseAppHost>false</UseAppHost>
-    <ImplicitUsings>disable</ImplicitUsings>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="HelloWorld.cs" />
-    <Using Include="System" Alias="SystemAlias" />
-    <Using Include="System.Math" Static="true" />
   </ItemGroup>
 </Project>

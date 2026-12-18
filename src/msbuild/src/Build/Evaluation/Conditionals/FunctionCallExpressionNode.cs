@@ -27,10 +27,6 @@ namespace Microsoft.Build.Evaluation
             _arguments = arguments;
         }
 
-        internal string FunctionName => _functionName;
-
-        internal IReadOnlyList<GenericExpressionNode> Arguments => _arguments;
-
         /// <summary>
         /// Evaluate node as boolean
         /// </summary>
@@ -43,9 +39,6 @@ namespace Microsoft.Build.Evaluation
 
                 try
                 {
-                    // Expand the items and use DefaultIfEmpty in case there is nothing returned
-                    // Then check if everything is not null (because the list was empty), not
-                    // already loaded into the cache, and exists
                     List<string> list = ExpandArgumentAsFileList(_arguments[0], state);
                     if (list == null)
                     {
@@ -76,6 +69,8 @@ namespace Microsoft.Build.Evaluation
             }
             else if (String.Equals(_functionName, "HasTrailingSlash", StringComparison.OrdinalIgnoreCase))
             {
+                state.EnsureCanEvaluateFunction(_functionName);
+
                 // Check we only have one argument
                 VerifyArgumentCount(1, state);
 
@@ -164,11 +159,13 @@ namespace Microsoft.Build.Evaluation
             IList<TaskItem> expanded = state.ExpandIntoTaskItems(argument);
             var expandedCount = expanded.Count;
 
+            // An empty expansion is false without observing the filesystem.
             if (expandedCount == 0)
             {
                 return null;
             }
 
+            state.EnsureCanEvaluateFunction(_functionName);
             var list = new List<string>(capacity: expandedCount);
             for (var i = 0; i < expandedCount; i++)
             {

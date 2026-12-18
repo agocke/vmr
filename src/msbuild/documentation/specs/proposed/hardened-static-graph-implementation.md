@@ -897,8 +897,8 @@ The real probe now completes preparation of `System.Collections.Immutable`'s
 configured closure with zero DLL products, including `ILLink.CodeFixProvider`
 and `ILLink.RoslynAnalyzer`'s normal package-backed `netstandard2.0` references.
 References, analyzers and tool producer dependencies are not suppressed.
-The probe uses `RestoreUseStaticGraphEvaluation=false` because the static Restore
-launcher still assumes an installed SDK layout.
+Graph acquisition uses target-based Restore even if static Restore is
+requested: the static launcher does not publish the graph facts.
 With `MSBuildGraphRepositoryRoot` set to the VMR root in both invocations, a fresh
 hardened graph now passes Common's directory-props lookup and runtime's
 `eng/OSArch.props`. Its unchanged `RuntimeInformation.ProcessArchitecture` query

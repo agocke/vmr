@@ -8,7 +8,7 @@
     <AppendTargetFrameworkToOutputPath Condition="'$(TestLinkerInvocation)' == 'true'">false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="$(RuntimeILLinkSourceDirectory)CombineLinkerXmlFiles.cs;$(RuntimeILLinkSourceDirectory)MSBuildDeclaredIOTaskAttribute.cs" />
+    <Compile Include="$(RuntimeILLinkSourceDirectory)CombineLinkerXmlFiles.cs" />
     <Compile Include="$(RuntimeILLinkSourceDirectory)LinkTask.cs;$(RuntimeILLinkSourceDirectory)LinkTask.Execution.cs" Condition="'$(TestLinkerInvocation)' == 'true'" />
     <Reference Include="$(TaskReferenceDirectory)/Microsoft.Build.Framework.dll" Private="false" />
     <Reference Include="$(TaskReferenceDirectory)/Microsoft.Build.Utilities.Core.dll" Private="false" />

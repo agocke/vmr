@@ -7,11 +7,16 @@
     <UseAppHost>false</UseAppHost>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(TestRuntimePack)' == 'true'">
+    <RuntimeIdentifier>$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <UseAppHost>true</UseAppHost>
+  </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" Condition="'$(MSBuildProjectName)' == 'App'" />
     <Compile Include="Greeting.cs" Condition="'$(MSBuildProjectName)' == 'Library'" />
     <Compile Include="Component.cs" Condition="'$(MSBuildProjectName)' == 'Multiple'" />
-    <ProjectReference Include="../Library/Library.csproj" Condition="'$(MSBuildProjectName)' == 'App'" />
+    <ProjectReference Include="../Library/Library.csproj" Condition="'$(MSBuildProjectName)' == 'App' and '$(TestRuntimePack)' != 'true'" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" Condition="'$(MSBuildProjectName)' == 'Multiple'" />
   </ItemGroup>
   <Target Name="CheckFrameworkReferences" AfterTargets="ResolveReferences">
@@ -36,5 +41,21 @@
            Text="Apphost selection must resolve the acquired host pack." />
     <WriteLinesToFile File="$(AppHostResult)" Lines="$(AppHostSourcePath)" Overwrite="true"
                       DeclaredInputs="$(AppHostSourcePath)" DeclaredOutputs="$(AppHostResult)" />
+  </Target>
+  <Target Name="MarkRuntimeListMissing" BeforeTargets="ResolveRuntimePackAssets"
+          Condition="'$(TestMissingRuntimeList)' == 'true'">
+    <ItemGroup>
+      <_FrameworkPackResource Condition="'%(_FrameworkPackResource.Kind)' == 'Probe' and '%(_FrameworkPackResource.Attribute_Path)' == 'data/RuntimeList.xml'">
+        <Attribute_Exists>false</Attribute_Exists>
+      </_FrameworkPackResource>
+    </ItemGroup>
+  </Target>
+  <Target Name="CheckRuntimePackAssets" DependsOnTargets="ResolveFrameworkReferences;ResolveRuntimePackAssets">
+    <Error Condition="'@(RuntimePackAsset)' == '' or !@(RuntimePackAsset->AnyHaveMetadataValue('AssetType', 'runtime')) or
+                      !@(RuntimePackAsset->AnyHaveMetadataValue('AssetType', 'native'))"
+           DeclaredInputs="" DeclaredOutputs=""
+           Text="Runtime pack selection must include managed and native assets." />
+    <WriteLinesToFile File="$(RuntimePackResult)" Lines="@(RuntimePackAsset->'%(Identity)|%(AssetType)|%(DestinationSubPath)|%(AssemblyVersion)|%(FileVersion)|%(NuGetPackageVersion)')"
+                      Overwrite="true" DeclaredInputs="" DeclaredOutputs="$(RuntimePackResult)" />
   </Target>
 </Project>

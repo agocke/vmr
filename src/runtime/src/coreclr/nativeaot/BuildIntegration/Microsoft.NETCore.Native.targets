@@ -147,16 +147,44 @@ The .NET Foundation licenses this file to you under the MIT license.
       <IlcMibcPath Condition="'$(IlcMibcPath)' == ''">$(RuntimePackagePath)\mibc\</IlcMibcPath>
     </PropertyGroup>
 
+    <PropertyGroup Condition="'$(MSBuildHardenedGraph)' == 'true'">
+      <_IlcHostPackRoot Condition="'$(IlcHostPackagePath)' != ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IlcHostPackagePath)'))</_IlcHostPackRoot>
+      <_IlcRuntimePackRoot Condition="'$(RuntimePackagePath)' != ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(RuntimePackagePath)'))</_IlcRuntimePackRoot>
+      <_IlcFrameworkPackRoot>@(_NETCoreAppFrameworkReference->'%(RuntimePackPath)')</_IlcFrameworkPackRoot>
+      <_IlcSdkDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IlcSdkPath)'))</_IlcSdkDirectory>
+      <_IlcFrameworkDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IlcFrameworkPath)'))</_IlcFrameworkDirectory>
+      <_IlcFrameworkNativeDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IlcFrameworkNativePath)'))</_IlcFrameworkNativeDirectory>
+      <_IlcMibcDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IlcMibcPath)'))</_IlcMibcDirectory>
+    </PropertyGroup>
+
+    <ItemGroup Condition="'$(MSBuildHardenedGraph)' == 'true'">
+      <_IlcPackResource Include="@(_FrameworkPackResource)"
+                        Condition="'%(_FrameworkPackResource.Kind)' == 'Member' and
+                                   ('%(_FrameworkPackResource.Identity)' == '$(_IlcHostPackRoot)' or
+                                    '%(_FrameworkPackResource.Identity)' == '$(_IlcRuntimePackRoot)' or
+                                    '%(_FrameworkPackResource.Identity)' == '$(_IlcFrameworkPackRoot)')" />
+      <_IlcPackMember Include="@(_IlcPackResource->'%(Identity)/%(Attribute_Path)')" />
+      <PrivateSdkAssemblies Include="@(_IlcPackMember)"
+                            Condition="'%(_IlcPackMember.Extension)' == '.dll' and
+                                       '%(_IlcPackMember.RootDir)%(_IlcPackMember.Directory)' == '$(_IlcSdkDirectory)'" />
+      <FrameworkAssemblies Include="@(_IlcPackMember)"
+                           Condition="'$(PublishAotUsingRuntimePack)' != 'true' and '%(_IlcPackMember.Extension)' == '.dll' and
+                                      $([System.String]::Copy('%(_IlcPackMember.FullPath)').StartsWith('$(_IlcFrameworkDirectory)'))" />
+      <MibcFile Include="@(_IlcPackMember)"
+                Condition="'$(IlcPgoOptimize)' == 'true' and '%(_IlcPackMember.Extension)' == '.mibc' and
+                           '%(_IlcPackMember.RootDir)%(_IlcPackMember.Directory)' == '$(_IlcMibcDirectory)'" />
+    </ItemGroup>
+
     <ItemGroup>
-      <PrivateSdkAssemblies Include="$(IlcSdkPath)*.dll"/>
+      <PrivateSdkAssemblies Include="$(IlcSdkPath)*.dll" Condition="'$(MSBuildHardenedGraph)' != 'true'" />
       <FrameworkAssemblies Include="@(RuntimePackAsset)" Condition="'$(PublishAotUsingRuntimePack)' == 'true' and '%(Extension)' == '.dll'" />
       <!-- When we aren't pulling in runtime pack assets, make sure we manually grab the assets that the SDK would select from within the package. -->
-      <FrameworkAssemblies Include="$(IlcFrameworkPath)**/*.dll" Condition="'$(PublishAotUsingRuntimePack)' != 'true'" />
+      <FrameworkAssemblies Include="$(IlcFrameworkPath)**/*.dll" Condition="'$(MSBuildHardenedGraph)' != 'true' and '$(PublishAotUsingRuntimePack)' != 'true'" />
       <DefaultFrameworkAssemblies Include="@(FrameworkAssemblies)" />
       <DefaultFrameworkAssemblies Include="@(PrivateSdkAssemblies)" Exclude="@(DefaultFrameworkAssemblies)" />
     </ItemGroup>
 
-    <ItemGroup>
+    <ItemGroup Condition="'$(MSBuildHardenedGraph)' != 'true'">
       <MibcFile Include="$(IlcMibcPath)*.mibc" Condition="'$(IlcPgoOptimize)' == 'true'" />
     </ItemGroup>
   </Target>
@@ -246,6 +274,11 @@ The .NET Foundation licenses this file to you under the MIT license.
       <_IlcTrimmedAssemblies Include="@(_IlcManagedInputAssemblies->'%(Filename)')" Condition="%(_IlcManagedInputAssemblies.TrimMode) == 'link'" />
       <_IlcSingleWarnAssemblies Include="@(_IlcManagedInputAssemblies->'%(Filename)')" Condition="%(_IlcManagedInputAssemblies.TrimmerSingleWarn) == 'true'" />
       <_IlcNoSingleWarnAssemblies Include="@(_IlcManagedInputAssemblies->'%(Filename)')" Condition="%(_IlcManagedInputAssemblies.TrimmerSingleWarn) == 'false'" />
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(MSBuildHardenedGraph)' == 'true'">
+      <_IlcCompilerSymbolInput Include="@(_IlcPackMember)" Condition="'%(_IlcPackMember.Extension)' == '.pdb'" />
+      <_IlcCompilerSymbolInput Include="@(_DebugSymbolsIntermediatePath);@(IlcSymbolInput)" />
     </ItemGroup>
 
     <PropertyGroup>
@@ -338,24 +371,53 @@ The .NET Foundation licenses this file to you under the MIT license.
       <IlcArg Condition="'$(_ReachabilityInstrumentationFile)' != ''" Include="--reachabilityuse:$(_ReachabilityInstrumentationFile)" />
       <IlcArg Condition="'$(_InstrumentReachability)' == 'true' or '$(_ReachabilityInstrumentationFile)' != ''" Include="--noinlinetls" />
       <IlcArg Condition="'$(_InstrumentReachability)' == 'true' or '$(_ReachabilityInstrumentationFile)' != ''" Include="--nopreinitstatics" />
+      <IlcArg Condition="'$(MSBuildHardenedGraph)' == 'true' and '@(_IlcCompilerSymbolInput)' == ''" Include="--pdb-files" />
+      <IlcArg Condition="'$(MSBuildHardenedGraph)' == 'true'" Include="@(_IlcCompilerSymbolInput->'--pdb-files:%(FullPath)')" />
     </ItemGroup>
 
-    <MakeDir Directories="$(NativeIntermediateOutputPath)" />
-    <WriteLinesToFile File="%(ManagedBinary.IlcRspFile)" Lines="@(IlcArg)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <MakeDir Condition="'$(MSBuildHardenedGraph)' != 'true'" Directories="$(NativeIntermediateOutputPath)" />
+    <WriteLinesToFile Condition="'$(MSBuildHardenedGraph)' != 'true'"
+                      File="%(ManagedBinary.IlcRspFile)" Lines="@(IlcArg)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile Condition="'$(MSBuildHardenedGraph)' == 'true'"
+                      File="%(ManagedBinary.IlcRspFile)" Lines="@(IlcArg)" Overwrite="true"
+                      DeclaredInputs="" DeclaredOutputs="%(ManagedBinary.IlcRspFile)" />
+  </Target>
+
+  <Target Name="_ValidateHardenedIlc" Condition="'$(MSBuildHardenedGraph)' == 'true'">
+    <Error Condition="'$(_targetOS)' != 'linux' or '$(BuildingFrameworkLibrary)' == 'true' or
+                      '$(IlcMultiModule)' == 'true' or '$(_AggregateExecutable)' == 'true' or
+                      '$(IlcGenerateMetadataLog)' == 'true' or '$(IlcGenerateMapFile)' == 'true' or
+                      '$(IlcGenerateMstatFile)' == 'true' or '$(IlcGenerateDgmlFile)' == 'true' or '$(IlcDumpIL)' == 'true'"
+           Text="Hardened Native AOT compilation currently requires a Linux single-module build without auxiliary compiler output options."
+           DeclaredInputs="" DeclaredOutputs="" />
+    <Error Condition="'$(IlcToolsPath)' == '' or '@(IlcToolInput)' == ''"
+           Text="Hardened Native AOT compilation requires IlcToolsPath and IlcToolInput for an explicit managed compiler closure that supports --direct-output and --pdb-files."
+           DeclaredInputs="" DeclaredOutputs="" />
   </Target>
 
   <Target Name="IlcCompile"
       Inputs="@(IlcCompileInput);@(IlcReference);@(IlcSatelliteAssembly);@(RdXmlFile);$(IlcOrderFile);%(ManagedBinary.IlcRspFile)"
       Outputs="%(ManagedBinary.IlcOutputFile)"
-      DependsOnTargets="WriteIlcRspFileForCompilation;$(IlcCompileDependsOn)">
-    <Message Text="Generating native code" Importance="high" />
+      DependsOnTargets="_ValidateHardenedIlc;WriteIlcRspFileForCompilation;$(IlcCompileDependsOn)">
+    <Message Condition="'$(MSBuildHardenedGraph)' != 'true'" Text="Generating native code" Importance="high" />
 
     <PropertyGroup>
       <_IlcEnvironmentVariables Condition="'$(IlcUseServerGc)' == 'false'">DOTNET_gcServer=0;$(_IlcEnvironmentVariables)</_IlcEnvironmentVariables>
     </PropertyGroup>
 
     <Exec Command="&quot;$(IlcToolsPath)\ilc&quot; @&quot;$(NativeIntermediateOutputPath)%(ManagedBinary.Filename).ilc.rsp&quot;"
+          Condition="'$(MSBuildHardenedGraph)' != 'true'"
           EnvironmentVariables="$(_IlcEnvironmentVariables)" />
+
+    <PropertyGroup Condition="'$(MSBuildHardenedGraph)' == 'true'">
+      <_IlcCompilerDll>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IlcToolsPath)', 'ilc.dll'))</_IlcCompilerDll>
+    </PropertyGroup>
+    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true'"
+                  Executable="$(MSBuildActionDotNetHost)"
+                  Arguments="exec;$(_IlcCompilerDll);--direct-output;@%(ManagedBinary.IlcRspFile)"
+                  EnvironmentVariables="$(_IlcEnvironmentVariables)"
+                  DeclaredInputs="$(MSBuildActionDotNetHost);$(_IlcCompilerDll);@(IlcToolInput);%(ManagedBinary.IlcRspFile);@(IlcCompileInput);@(IlcReference);@(IlcSatelliteAssembly);@(MibcFile);@(RdXmlFile);@(TrimmerRootDescriptor);@(DirectPInvokeList);$(IlcOrderFile);$(_ReachabilityInstrumentationFile);@(_IlcCompilerSymbolInput)"
+                  DeclaredOutputs="%(ManagedBinary.IlcOutputFile);$(ExportsFile)" />
 
     <!-- Trick ILLinker into not actually running -->
     <MakeDir Condition="$([MSBuild]::VersionLessThan('$(NETCoreSdkVersion)', '7.0.0'))" Directories="$(IntermediateLinkDir)" />
@@ -373,14 +435,37 @@ The .NET Foundation licenses this file to you under the MIT license.
       <Copy SourceFiles="@(NativeObjects)" DestinationFolder="$(NativeOutputPath)" />
   </Target>
 
+  <Target Name="_ValidateHardenedNativeLink" Condition="'$(MSBuildHardenedGraph)' == 'true'">
+    <Error Condition="'$(IsNativeExecutable)' != 'true' or '$(RuntimeIdentifier)' != 'linux-x64' or
+                      '$(_hostOS)' != 'linux' or '$(_hostArchitecture)' != 'x64' or '$(LinkerFlavor)' != 'bfd' or
+                      '$(SysRoot)' != '' or '$(StaticExecutable)' == 'true' or '$(CustomNativeMain)' == 'true' or
+                      '$(StaticICULinking)' == 'true' or '$(StaticOpenSslLinking)' == 'true'"
+           Text="Hardened Native AOT linking currently supports native Linux x64 executables with the GNU linker and no custom sysroot or native shim builds."
+           DeclaredInputs="" DeclaredOutputs="" />
+    <Error Condition="!$([System.IO.Path]::IsPathRooted('$(CppLinker)')) or
+                      !$([System.IO.Path]::IsPathRooted('$(NativeLinkToolPath)')) or '@(NativeLinkToolInput)' == '' or
+                      ('$(StripSymbols)' == 'true' and !$([System.IO.Path]::IsPathRooted('$(ObjCopyName)')))"
+           Text="Hardened Native AOT linking requires absolute CppLinker, NativeLinkToolPath, and (when stripping) ObjCopyName paths and explicit NativeLinkToolInput toolchain files."
+           DeclaredInputs="" DeclaredOutputs="" />
+  </Target>
+
   <Target Name="LinkNative"
       Inputs="$(NativeObject);@(NativeLibrary)"
       Outputs="$(_LinkNativeOutputs)"
-      DependsOnTargets="$(LinkNativeDependsOn)">
+      DependsOnTargets="_ValidateHardenedNativeLink;$(LinkNativeDependsOn)">
+
+    <PropertyGroup Condition="'$(MSBuildHardenedGraph)' == 'true'">
+      <_NativeLinkResponse>$(NativeIntermediateOutputPath)link.rsp</_NativeLinkResponse>
+      <_NativeLinkedBinary>$(NativeBinary)</_NativeLinkedBinary>
+      <_NativeLinkedBinary Condition="'$(StripSymbols)' == 'true'">$(NativeIntermediateOutputPath)$(TargetName).unstripped</_NativeLinkedBinary>
+      <_NativeSymbolFile Condition="'$(StripSymbols)' == 'true' and '$(NativeDebugSymbols)' == 'true'">$(NativeBinary)$(NativeSymbolExt)</_NativeSymbolFile>
+      <_NativeDebugLinkArgument Condition="'$(_NativeSymbolFile)' != ''">--add-gnu-debuglink=$(_NativeSymbolFile)</_NativeDebugLinkArgument>
+    </PropertyGroup>
 
     <ItemGroup>
       <CustomLinkerArg Include="&quot;$(NativeObject)&quot;" />
-      <CustomLinkerArg Include="-o &quot;$(NativeBinary)&quot;" Condition="'$(_targetOS)' != 'win'" />
+      <CustomLinkerArg Include="-o &quot;$(NativeBinary)&quot;" Condition="'$(_targetOS)' != 'win' and '$(MSBuildHardenedGraph)' != 'true'" />
+      <CustomLinkerArg Include="-o &quot;$(_NativeLinkedBinary)&quot;" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
       <CustomLinkerArg Include="/OUT:&quot;$(NativeBinary)&quot;" Condition="'$(_targetOS)' == 'win'" />
       <CustomLinkerArg Include="/IMPLIB:&quot;$(NativeImportLibrary)&quot;" Condition="'$(_targetOS)' == 'win' and '$(NativeLib)' == 'Shared' and '$(NativeImportLibrary)' != ''" />
       <CustomLinkerArg Include="/DEF:&quot;$(ExportsFile)&quot;" Condition="'$(_targetOS)' == 'win' and $(ExportsFile) != ''" />
@@ -404,7 +489,22 @@ The .NET Foundation licenses this file to you under the MIT license.
       <CustomLibArg Include="&quot;$(NativeObject)&quot;" />
     </ItemGroup>
 
-    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName($(NativeBinary)))" />
+    <WriteLinesToFile Condition="'$(MSBuildHardenedGraph)' == 'true'"
+                      File="$(_NativeLinkResponse)" Lines="@(CustomLinkerArg)" Overwrite="true"
+                      DeclaredInputs="" DeclaredOutputs="$(_NativeLinkResponse)" />
+    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true'"
+                  Executable="$(CppLinker)" Arguments="@$(_NativeLinkResponse)"
+                  EnvironmentVariables="PATH=$(NativeLinkToolPath)"
+                  DeclaredInputs="$(CppLinker);@(NativeLinkToolInput);$(_NativeLinkResponse);$(NativeObject);$(ExportsFile);@(NativeLibrary);@(NativeLinkInput)"
+                  DeclaredOutputs="$(_NativeLinkedBinary)" />
+    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(_NativeSymbolFile)' != ''"
+                  Executable="$(ObjCopyName)" Arguments="--only-keep-debug;$(_NativeLinkedBinary);$(_NativeSymbolFile)"
+                  DeclaredInputs="$(ObjCopyName);$(_NativeLinkedBinary)" DeclaredOutputs="$(_NativeSymbolFile)" />
+    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(StripSymbols)' == 'true'"
+                  Executable="$(ObjCopyName)"
+                  Arguments="--strip-debug;--strip-unneeded;$(_NativeDebugLinkArgument);$(_NativeLinkedBinary);$(NativeBinary)"
+                  DeclaredInputs="$(ObjCopyName);$(_NativeLinkedBinary);$(_NativeSymbolFile)" DeclaredOutputs="$(NativeBinary)" />
+    <MakeDir Condition="'$(MSBuildHardenedGraph)' != 'true'" Directories="$([System.IO.Path]::GetDirectoryName($(NativeBinary)))" />
 
     <!-- https://github.com/dotnet/runtimelab/issues/956 - we IgnoreStandardErrorWarningFormat on macOS because there's a lot of warnings -->
     <PropertyGroup>
@@ -413,13 +513,13 @@ The .NET Foundation licenses this file to you under the MIT license.
     </PropertyGroup>
 
     <!-- write linker script for lld (13+) to retain the __modules section -->
-    <WriteLinesToFile File="$(NativeIntermediateOutputPath)sections.ld" Lines="OVERWRITE_SECTIONS { __modules : { KEEP(*(__modules)) } }" Overwrite="true" Condition="'$(_targetOS)' != 'win' and '$(_IsApplePlatform)' != 'true' and '$(LinkerFlavor)' == 'lld' and '$(_LinkerVersion)' &gt; '12'" />
+    <WriteLinesToFile File="$(NativeIntermediateOutputPath)sections.ld" Lines="OVERWRITE_SECTIONS { __modules : { KEEP(*(__modules)) } }" Overwrite="true" Condition="'$(MSBuildHardenedGraph)' != 'true' and '$(_targetOS)' != 'win' and '$(_IsApplePlatform)' != 'true' and '$(LinkerFlavor)' == 'lld' and '$(_LinkerVersion)' &gt; '12'" />
 
     <Exec Command="&quot;$(CppLinker)&quot; @(CustomLinkerArg, ' ')"
-      Condition="'$(_targetOS)' != 'win' and '$(NativeLib)' != 'Static'"
+      Condition="'$(MSBuildHardenedGraph)' != 'true' and '$(_targetOS)' != 'win' and '$(NativeLib)' != 'Static'"
       IgnoreStandardErrorWarningFormat="$(_IgnoreLinkerWarnings)"
       CustomWarningRegularExpression="$(IlcCppLinkerCustomWarningRegularExpression)" />
-    <Exec Command="&quot;$(CppLibCreator)&quot; @(CustomLibArg, ' ')" Condition="'$(_targetOS)' != 'win' and '$(NativeLib)' == 'Static'" />
+    <Exec Command="&quot;$(CppLibCreator)&quot; @(CustomLibArg, ' ')" Condition="'$(MSBuildHardenedGraph)' != 'true' and '$(_targetOS)' != 'win' and '$(NativeLib)' == 'Static'" />
 
     <WriteLinesToFile File="$(NativeIntermediateOutputPath)link.rsp" Lines="@(CustomLinkerArg)" Overwrite="true" Encoding="utf-8" Condition="'$(_targetOS)' == 'win' and '$(NativeLib)' != 'Static'" />
     <Exec Command="&quot;$(CppLinker)&quot; @&quot;$(NativeIntermediateOutputPath)link.rsp&quot;"
@@ -432,11 +532,11 @@ The .NET Foundation licenses this file to you under the MIT license.
     <Exec Command="chmod 644 &quot;$(NativeBinary)&quot;" Condition="'$(NativeLib)' == 'Shared' and !$([MSBuild]::IsOSPlatform('Windows'))" />
 
     <!-- strip symbols, see https://github.com/dotnet/runtime/blob/5d3288d/eng/native/functions.cmake#L374 -->
-    <Exec Condition="'$(StripSymbols)' == 'true' and '$(NativeDebugSymbols)' == 'true' and '$(_targetOS)' != 'win' and '$(_IsApplePlatform)' != 'true'"
+    <Exec Condition="'$(MSBuildHardenedGraph)' != 'true' and '$(StripSymbols)' == 'true' and '$(NativeDebugSymbols)' == 'true' and '$(_targetOS)' != 'win' and '$(_IsApplePlatform)' != 'true'"
       Command="&quot;$(ObjCopyName)&quot; --only-keep-debug &quot;$(NativeBinary)&quot; &quot;$(NativeBinary)$(NativeSymbolExt)&quot;" />
-    <Exec Condition="'$(StripSymbols)' == 'true' and '$(_targetOS)' != 'win' and '$(_IsApplePlatform)' != 'true'"
+    <Exec Condition="'$(MSBuildHardenedGraph)' != 'true' and '$(StripSymbols)' == 'true' and '$(_targetOS)' != 'win' and '$(_IsApplePlatform)' != 'true'"
       Command="&quot;$(ObjCopyName)&quot; --strip-debug --strip-unneeded &quot;$(NativeBinary)&quot;" />
-    <Exec Condition="'$(StripSymbols)' == 'true' and '$(NativeDebugSymbols)' == 'true' and '$(_targetOS)' != 'win' and '$(_IsApplePlatform)' != 'true'"
+    <Exec Condition="'$(MSBuildHardenedGraph)' != 'true' and '$(StripSymbols)' == 'true' and '$(NativeDebugSymbols)' == 'true' and '$(_targetOS)' != 'win' and '$(_IsApplePlatform)' != 'true'"
       Command="&quot;$(ObjCopyName)&quot; --add-gnu-debuglink=&quot;$(NativeBinary)$(NativeSymbolExt)&quot; &quot;$(NativeBinary)&quot;" />
 
     <Exec Condition="'$(StripSymbols)' == 'true' and '$(_IsApplePlatform)' == 'true' and '$(NativeLib)' != 'Static'"

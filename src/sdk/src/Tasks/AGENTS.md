@@ -78,10 +78,12 @@ existing acquisition visits; do not add reference traversal, child Restore or
 new configured selection passes just to collect resource facts.
 ApiCompat default-suppression facts are also acquisition outputs; no direct
 preparation registration depends on the removed framework hook.
-Native pack format 2 compiles FrameworkList attributes, platform rows, package override
-relationships and SDK runtime-graph records into item metadata during acquisition.
+Native pack format 2 compiles FrameworkList and RuntimeList attributes, platform rows,
+package override relationships and SDK runtime-graph records into item metadata during acquisition.
 Do not embed original resource text in `Content` or reparse it during construction;
 preserve record order and empty/absent distinctions and leave selection in Build.
+The prepared runtime-pack task selects assets from RuntimeList rows, not archive member
+names, and shares profile, satellite culture and destination selection with the ordinary task.
 SDK and Arcade share the native runtime codec through linked
 [`RuntimeGraphInputs`](../../../arcade/src/Shared/RuntimeGraphInputs.cs) source.
 [`WriteRuntimeGraphInputs`](Microsoft.NET.Build.Tasks/WriteRuntimeGraphInputs.cs)
@@ -110,6 +112,11 @@ JSON and versioned binary inputs as needed. Model selection that only determines
 manifest contents belongs inside the action; do not move it to Restore or
 construction merely to replace JSON with items. The declared inputs must suffice,
 without ambient package/settings lookup or execution-time graph changes.
+
+Hardened Publish selects copy-local conflicts using acquired version facts and
+producer metadata. File copies use the statically selected destinations as
+declared outputs; the executor owns output directories and cleanup, not
+`_IncrementalCleanPublishDirectory` or its legacy file-write ledger.
 
 ## Declared ApiCompat reference inputs
 

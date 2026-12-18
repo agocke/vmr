@@ -756,7 +756,9 @@ construction tasks a second time. No additional target interpreter is added.
   permitted during construction.
 - Conditions, target/project routing, batch membership, all emitted parameter
   values, and item metadata must resolve during construction. Property
-  functions are restricted to the hardened allowlist. Array indexing uses
+  functions are restricted to the hardened allowlist. The condition `Exists`
+  can return false for an operand that expands to an empty file list; nonempty
+  operands still require a prohibited filesystem probe. Array indexing uses
   the existing read-only `Array.GetValue` binding, including computed indices
   and chained expressions; bounds/conversion errors still fail construction.
   Other array methods and arbitrary object indexers are not admitted by this

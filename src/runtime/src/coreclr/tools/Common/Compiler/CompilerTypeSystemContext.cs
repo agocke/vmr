@@ -329,6 +329,18 @@ namespace ILCompiler
         // Symbols
         //
 
+        private HashSet<string> _explicitPdbPaths;
+
+        public void SetExplicitPdbPaths(IEnumerable<string> paths)
+        {
+            _explicitPdbPaths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            foreach (string path in paths)
+                _explicitPdbPaths.Add(Path.GetFullPath(path));
+        }
+
+        private bool CanOpenPdb(string path)
+            => _explicitPdbPaths is null ? File.Exists(path) : _explicitPdbPaths.Contains(Path.GetFullPath(path));
+
         private PdbSymbolReader OpenAssociatedSymbolFile(string peFilePath, PEReader peReader)
         {
             string pdbFileName = null;
@@ -341,12 +353,12 @@ namespace ILCompiler
 
                 CodeViewDebugDirectoryData debugDirectoryData = peReader.ReadCodeViewDebugDirectoryData(debugEntry);
 
-                string candidatePath  = debugDirectoryData.Path;
-                if (!Path.IsPathRooted(candidatePath) || !File.Exists(candidatePath))
+                string candidatePath = debugDirectoryData.Path;
+                if (!Path.IsPathRooted(candidatePath) || !CanOpenPdb(candidatePath))
                 {
                     // Also check next to the PE file
                     candidatePath = Path.Combine(Path.GetDirectoryName(peFilePath), Path.GetFileName(candidatePath));
-                    if (!File.Exists(candidatePath))
+                    if (!CanOpenPdb(candidatePath))
                         continue;
                 }
 
@@ -360,8 +372,9 @@ namespace ILCompiler
 
             // Try to open the symbol file as portable pdb first
             PdbSymbolReader reader = PortablePdbSymbolReader.TryOpen(pdbFileName, GetMetadataStringDecoder(), pdbContentId);
-            // Fallback to the diasymreader for non-portable pdbs
-            reader ??= UnmanagedPdbSymbolReader.TryOpenSymbolReaderForMetadataFile(peFilePath, Path.GetDirectoryName(pdbFileName));
+            // Diasymreader can search outside the explicit paths.
+            if (_explicitPdbPaths is null)
+                reader ??= UnmanagedPdbSymbolReader.TryOpenSymbolReaderForMetadataFile(peFilePath, Path.GetDirectoryName(pdbFileName));
 
             return reader;
         }

@@ -117,6 +117,18 @@ internal sealed class FrameworkPackResources
                             ValidateRelativePath(Required(row, "Path"));
                         }
                         break;
+                    case "RuntimeList":
+                        if (pack.Elements("RuntimeList").Count() != 1)
+                        {
+                            throw new FormatException("Duplicate framework-pack runtime list.");
+                        }
+                        break;
+                    case "RuntimeFile":
+                        if ((string?)row.Attribute("Path") is { Length: > 0 } path)
+                        {
+                            ValidateRelativePath(path.Replace('\\', '/'));
+                        }
+                        break;
                     case "PlatformFile":
                         foreach (string attribute in new[] { "FileName", "PackageId", "AssemblyVersion", "FileVersion" })
                         {
@@ -217,7 +229,7 @@ internal sealed class FrameworkPackResources
         string absolute = Absolute(path);
         if (!_presence.TryGetValue(absolute, out bool exists))
         {
-            throw new FormatException($"Missing framework-pack presence fact '{absolute}'.");
+            throw new FormatException($"Missing framework-pack presence fact '{absolute}'. Run Restore.");
         }
         return exists;
     }
@@ -232,6 +244,14 @@ internal sealed class FrameworkPackResources
         return pack.Elements("FrameworkFile").Select(row =>
             (IReadOnlyDictionary<string, string>)row.Attributes().ToDictionary(attribute =>
                 attribute.Name.ToString(), attribute => attribute.Value, StringComparer.Ordinal)).ToArray();
+    }
+
+    public (XElement Header, IEnumerable<XElement> Files) RuntimeList(string root)
+    {
+        XElement pack = Pack(root);
+        XElement header = pack.Element("RuntimeList")
+            ?? throw new FormatException($"Missing acquired runtime list for '{root}'. Run Restore.");
+        return (header, pack.Elements("RuntimeFile"));
     }
 
     public IEnumerable<ITaskItem> PlatformItems(string root)

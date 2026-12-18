@@ -17,12 +17,17 @@ using Microsoft.Build.Utilities;
 namespace Microsoft.DotNet.Arcade.Sdk;
 
 #if !GENBUILD
+#if GENBUILD_BOOTSTRAP
+public sealed partial class GenerateResxSource : Task
+{
+#else
 [MSBuildDeclaredIOTask(SandboxVersion = 1)]
 [MSBuildMultiThreadableTask]
 public sealed partial class GenerateResxSource : Task, IMultiThreadableTask
 {
     /// <summary>Injected by MSBuild so paths resolve against the project directory in multithreaded builds.</summary>
     public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
+#endif
 
     /// <summary>
     /// Language of source file to generate.  Supported languages: CSharp, VisualBasic
@@ -82,6 +87,10 @@ public sealed partial class GenerateResxSource : Task, IMultiThreadableTask
 
     public override bool Execute()
     {
+#if GENBUILD_BOOTSTRAP
+        // The build-time SDK does not have genbuild's staged TaskEnvironment APIs.
+        return Generate(ResourceFile, OutputPath, message => Log.LogError(message));
+#else
         if (TaskEnvironment.IsSandboxed
             && PathComparer.Equals(
                 TaskEnvironment.GetAbsolutePath(ResourceFile).GetCanonicalForm().Value,
@@ -93,6 +102,7 @@ public sealed partial class GenerateResxSource : Task, IMultiThreadableTask
 
         return Generate(TaskEnvironment.GetInputPath(ResourceFile), TaskEnvironment.GetOutputPath(OutputPath),
             message => Log.LogError(message));
+#endif
     }
 }
 #endif

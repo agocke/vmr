@@ -229,7 +229,7 @@
     <TranslateSource XlfFile="@(Xlf)"
                      DeclaredInputs="@(Xlf);%(Xlf.XlfSource);$(_MSBuildXlfValidationStamp)"
                      DeclaredOutputs="%(Xlf.XlfTranslatedFullPath)"
-                     Condition="'$(MSBuildHardenedGraph)' == 'true'" />
+                     Condition="'$(MSBuildHardenedGraph)' == 'true' and '@(Xlf)' != ''" />
   </Target>
 
   <!--

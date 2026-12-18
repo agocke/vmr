@@ -31,6 +31,10 @@
   <Target Name="NativeCompile"
           DependsOnTargets="_ComputeAssembliesToCompileToNative;LinkNative;CreateShimExes">
 
+    <PropertyGroup Condition="'$(MSBuildHardenedGraph)' == 'true'">
+      <_NativePublishExecutable>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(PublishDir)', '$(NativeBinaryPrefix)$(TargetName)$(NativeBinaryExt)'))</_NativePublishExecutable>
+    </PropertyGroup>
+
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(_IlcManagedInputAssemblies)" />
       <!-- dotnet CLI produces managed debug symbols, which we will replace with native symbols instead -->
@@ -40,6 +44,7 @@
       <ResolvedFileToPublish Include="$(NativeBinary)">
         <RelativePath>$(NativeBinaryPrefix)$(TargetName)$(NativeBinaryExt)</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        <CopyToPublishDirectory Condition="'$(MSBuildHardenedGraph)' == 'true'">Never</CopyToPublishDirectory>
       </ResolvedFileToPublish>
       <ResolvedFileToPublish Include="@(_AggregateExecutableShim)" Condition="'$(_AggregateExecutable)' == 'true'">
         <RelativePath>%(_AggregateExecutableShim.RelativePath)</RelativePath>
@@ -71,7 +76,14 @@
       <_symbolTargetPath>$(PublishDir)\$(NativeBinaryPrefix)$(TargetName)$(_symbolExt)</_symbolTargetPath>
     </PropertyGroup>
 
-    <ItemGroup Condition="'$(CopyOutputSymbolsToPublishDirectory)' == 'true'">
+    <ItemGroup Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(CopyOutputSymbolsToPublishDirectory)' == 'true' and '$(_NativeSymbolFile)' != ''">
+      <ResolvedFileToPublish Include="$(_NativeSymbolFile)">
+        <RelativePath>$(NativeBinaryPrefix)$(TargetName)$(NativeBinaryExt)$(NativeSymbolExt)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(MSBuildHardenedGraph)' != 'true' and '$(CopyOutputSymbolsToPublishDirectory)' == 'true'">
       <_symbolRecursivePath Include="$(NativeOutputPath)$(NativeBinaryPrefix)$(TargetName)$(_symbolExt)/**/*" />
 
       <!-- Add native symbol file if it exists. On Mac, the symbol path may be a folder-->
@@ -90,6 +102,16 @@
     </ItemGroup>
   </Target>
 
+  <Target Name="_PublishHardenedNativeExecutable"
+          AfterTargets="_CopyDeclaredFilesToPublishDirectory"
+          Condition="'$(MSBuildHardenedGraph)' == 'true'">
+    <Error Condition="!$([System.IO.Path]::IsPathRooted('$(NativeInstallTool)'))"
+           Text="Hardened Native AOT Publish requires an absolute NativeInstallTool path to install the executable with its execute permission."
+           DeclaredInputs="" DeclaredOutputs="" />
+    <DeclaredExec Executable="$(NativeInstallTool)" Arguments="-m;0755;$(NativeBinary);$(_NativePublishExecutable)"
+                  DeclaredInputs="$(NativeInstallTool);$(NativeBinary)" DeclaredOutputs="$(_NativePublishExecutable)" />
+  </Target>
+
   <!-- Back-compat: keep ComputeLinkedFilesToPublish scheduled after NativeCompile so that
        external targets using BeforeTargets/AfterTargets="ComputeLinkedFilesToPublish" still
        fire at approximately the same point in the publish pipeline. -->
@@ -103,11 +125,16 @@
     trim metadata and ILC input selection operate on the correct set of assemblies.
   -->
   <UsingTask TaskName="ComputeManagedAssembliesToCompileToNative" AssemblyFile="$(IlcBuildTasksPath)" />
+  <UsingTask TaskName="ComputePreparedManagedAssembliesToCompileToNative" AssemblyFile="$(IlcBuildTasksPath)" />
   <Target Name="_ComputeAssembliesToCompileToNative"
           DependsOnTargets="$(IlcDynamicBuildPropertyDependencies);_ComputeAssembliesToPostprocessOnPublish"
           BeforeTargets="_PrepareTrimConfiguration">
 
-    <Warning Condition="Exists($(UserRuntimeConfig))" Text="The published project has a runtimeconfig.template.json that is not supported by PublishAot. Move the configuration to the project file using RuntimeHostConfigurationOption." />
+    <Warning Condition="'$(MSBuildHardenedGraph)' != 'true' and Exists($(UserRuntimeConfig))"
+             Text="The published project has a runtimeconfig.template.json that is not supported by PublishAot. Move the configuration to the project file using RuntimeHostConfigurationOption." />
+    <Warning Condition="'$(MSBuildHardenedGraph)' == 'true' and '@(_RuntimeConfigTemplateInput)' != ''"
+             Text="The published project has a runtimeconfig.template.json that is not supported by PublishAot. Move the configuration to the project file using RuntimeHostConfigurationOption."
+             DeclaredInputs="" DeclaredOutputs="" />
     <!-- Fail with descriptive error message for common mistake. -->
     <Error Condition="$([MSBuild]::VersionLessThan('$(NETCoreSdkVersion)', '6.0.0'))" Text=".NET SDK 6+ is required for native compilation." />
     <Error Condition="$([MSBuild]::VersionLessThan('$(TargetFrameworkVersion)', '6.0'))" Text="For native compilation, the project needs to target .NET 6 or higher." />
@@ -136,6 +163,7 @@
     <Error Condition="'@(FrameworkAssemblies)' == ''" Text="The FrameworkAssemblies ItemGroup is required for _ComputeAssembliesToCompileToNative" />
 
     <ComputeManagedAssembliesToCompileToNative
+      Condition="'$(MSBuildHardenedGraph)' != 'true'"
       Assemblies="@(ResolvedFileToPublish)"
       DotNetAppHostExecutableName="$(_DotNetAppHostExecutableName)"
       DotNetHostFxrLibraryName="$(_DotNetHostFxrLibraryName)"
@@ -145,6 +173,25 @@
 
       <Output TaskParameter="RuntimePackFilesToSkipPublish" ItemName="_RuntimePackFilesToSkipPublish" />
     </ComputeManagedAssembliesToCompileToNative>
+
+    <ItemGroup Condition="'$(MSBuildHardenedGraph)' == 'true'">
+      <_IlcCoreLibVersionResource Include="@(_FrameworkPackResource)"
+                                 Condition="'%(_FrameworkPackResource.Kind)' == 'RuntimeFile' and
+                                            '%(_FrameworkPackResource.Attribute_AssemblyName)' == 'System.Private.CoreLib'" />
+      <_IlcCoreLibVersion Include="@(_IlcCoreLibVersionResource->'%(Identity)/%(Attribute_Path)')" />
+    </ItemGroup>
+    <ComputePreparedManagedAssembliesToCompileToNative
+      Condition="'$(MSBuildHardenedGraph)' == 'true'"
+      Assemblies="@(ResolvedFileToPublish)"
+      DotNetAppHostExecutableName="$(_DotNetAppHostExecutableName)"
+      DotNetHostFxrLibraryName="$(_DotNetHostFxrLibraryName)"
+      DotNetHostPolicyLibraryName="$(_DotNetHostPolicyLibraryName)"
+      SdkAssemblies="@(PrivateSdkAssemblies)"
+      FrameworkAssemblies="@(FrameworkAssemblies)"
+      CoreLibVersions="@(_IlcCoreLibVersion)"
+      DeclaredInputs="" DeclaredOutputs="">
+      <Output TaskParameter="RuntimePackFilesToSkipPublish" ItemName="_RuntimePackFilesToSkipPublish" />
+    </ComputePreparedManagedAssembliesToCompileToNative>
 
     <!-- Replace CoreCLR runtime pack with NativeAOT equivalents, tagged PostprocessAssembly=true. -->
     <ItemGroup>

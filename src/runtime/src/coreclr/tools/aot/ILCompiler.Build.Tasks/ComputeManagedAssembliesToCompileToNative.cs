@@ -83,7 +83,9 @@ namespace Build.Tasks
             set;
         }
 
-        public override bool Execute()
+        public override bool Execute() => ComputeRuntimePackFilesToSkip(GetCoreLibFileVersion);
+
+        protected bool ComputeRuntimePackFilesToSkip(Func<ITaskItem, Version> getCoreLibFileVersion)
         {
             var runtimePackFilesToSkipPublish = new List<ITaskItem>();
             var nativeAotFrameworkAssembliesToUse = new Dictionary<string, ITaskItem>();
@@ -139,11 +141,16 @@ namespace Build.Tasks
                         // its PostprocessAssembly=true metadata.
                         continue;
                     }
-                    else if (assemblyFileName == "System.Private.CoreLib.dll" && GetFileVersion(itemSpec).CompareTo(GetFileVersion(frameworkItem.ItemSpec)) > 0)
+                    if (assemblyFileName == "System.Private.CoreLib.dll")
                     {
+                        Version runtimeVersion = getCoreLibFileVersion(taskItem);
+                        Version nativeVersion = getCoreLibFileVersion(frameworkItem);
                         // Validate that we aren't trying to use an older NativeAOT package against a newer non-NativeAOT runtime pack.
                         // That's not supported.
-                        Log.LogError($"Overriding System.Private.CoreLib.dll with a newer version is not supported. Attempted to use {itemSpec} instead of {frameworkItem.ItemSpec}.");
+                        if (runtimeVersion is not null && nativeVersion is not null && runtimeVersion > nativeVersion)
+                        {
+                            Log.LogError($"Overriding System.Private.CoreLib.dll with a newer version is not supported. Attempted to use {itemSpec} instead of {frameworkItem.ItemSpec}.");
+                        }
                     }
 
                     runtimePackFilesToSkipPublish.Add(taskItem);
@@ -153,13 +160,40 @@ namespace Build.Tasks
 
             RuntimePackFilesToSkipPublish = runtimePackFilesToSkipPublish.ToArray();
 
-            return true;
+            return !Log.HasLoggedErrors;
+        }
 
-            static Version GetFileVersion(string path)
+        private static Version GetCoreLibFileVersion(ITaskItem item)
+        {
+            var versionInfo = FileVersionInfo.GetVersionInfo(item.ItemSpec);
+            return new Version(versionInfo.FileMajorPart, versionInfo.FileMinorPart, versionInfo.FileBuildPart, versionInfo.FilePrivatePart);
+        }
+    }
+
+    [MSBuildDeclaredIOTask]
+    public sealed class ComputePreparedManagedAssembliesToCompileToNative : ComputeManagedAssembliesToCompileToNative
+    {
+        public ITaskItem[] CoreLibVersions { get; set; } = Array.Empty<ITaskItem>();
+        public ITaskItem[] DeclaredInputs { get; set; } = Array.Empty<ITaskItem>();
+        public ITaskItem[] DeclaredOutputs { get; set; } = Array.Empty<ITaskItem>();
+
+        public override bool Execute() => ComputeRuntimePackFilesToSkip(GetPreparedCoreLibFileVersion);
+
+        private Version GetPreparedCoreLibFileVersion(ITaskItem item)
+        {
+            string path = item.GetMetadata("FullPath");
+            foreach (ITaskItem fact in CoreLibVersions)
             {
-                var versionInfo = FileVersionInfo.GetVersionInfo(path);
-                return new Version(versionInfo.FileMajorPart, versionInfo.FileMinorPart, versionInfo.FileBuildPart, versionInfo.FilePrivatePart);
+                if (string.Equals(fact.GetMetadata("FullPath"), path, StringComparison.Ordinal) &&
+                    Version.TryParse(fact.GetMetadata("Attribute_FileVersion"), out Version version) &&
+                    version.Revision >= 0)
+                {
+                    return version;
+                }
             }
+
+            Log.LogError($"No acquired file version was found for '{path}'. Run Restore with the same Native AOT pack configuration.");
+            return null;
         }
     }
 }

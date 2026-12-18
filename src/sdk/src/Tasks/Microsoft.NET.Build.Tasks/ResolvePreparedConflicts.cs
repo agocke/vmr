@@ -52,16 +52,11 @@ public sealed class ResolvePreparedConflicts : TaskBase
             {
                 throw new FormatException("FrameworkReference inputs changed since Restore; prepare the selected configuration again.");
             }
-            Dictionary<string, ITaskItem> files = new(StringComparer.Ordinal);
-            foreach (ITaskItem fact in FileFacts)
-            {
-                files.Add(AbsolutePath(fact.ItemSpec), fact);
-            }
+            PreparedConflictFacts facts = new(ProjectDirectory, FileFacts);
             Dictionary<ITaskItem, ITaskItem> originals = [];
             ITaskItem[] CopyItems(ITaskItem[] items) => items.Select(item =>
             {
-                ParseVersion(item, "AssemblyVersion");
-                ParseVersion(item, "FileVersion");
+                PreparedConflictFacts.ValidateVersions(item);
                 TaskItem copy = new(item);
                 // The hardened path resolver has already validated ItemSpec; HintPath is not a second identity.
                 copy.RemoveMetadata("HintPath");
@@ -95,28 +90,9 @@ public sealed class ResolvePreparedConflicts : TaskBase
                 .Where(item => directReferencePaths.Contains(item.ItemSpec)).ToArray();
             selection.ReferenceCopyLocalPaths = selection.ReferenceCopyLocalPaths!
                 .Where(item => !directReferencePaths.Contains(item.ItemSpec)).ToArray();
-            ConflictItem CreateItem(ITaskItem item, ConflictItemType type)
-                => new(item, type,
-                    () => ReadFileVersion(item, "AssemblyVersion"),
-                    () => ReadFileVersion(item, "FileVersion"));
-            Version? ReadFileVersion(ITaskItem item, string name)
-            {
-                if (!files.TryGetValue(AbsolutePath(item.ItemSpec), out ITaskItem? fact))
-                {
-                    throw new FormatException($"Missing conflict version facts for '{item.ItemSpec}'; supply external facts or producer version metadata.");
-                }
-                return ParseVersion(fact, name);
-            }
-
             selection.ResolveConflicts(null, PlatformItems.Select(item => new ConflictItem(
-                item.ItemSpec, item.GetMetadata("PackageId"), ParseVersion(item, "AssemblyVersion"), ParseVersion(item, "FileVersion"))),
-                CreateItem, (first, second) =>
-                {
-                    if (first.SourcePath != second.SourcePath)
-                    {
-                        throw new FormatException($"SDK policy could not choose between '{first.DisplayName}' and '{second.DisplayName}'.");
-                    }
-                });
+                item.ItemSpec, item.GetMetadata("PackageId"), PreparedConflictFacts.ParseVersion(item, "AssemblyVersion"), PreparedConflictFacts.ParseVersion(item, "FileVersion"))),
+                facts.CreateItem, PreparedConflictFacts.RejectUnresolvedConflict);
             if (Log.HasLoggedErrors)
             {
                 return;
@@ -155,10 +131,32 @@ public sealed class ResolvePreparedConflicts : TaskBase
             Log.LogError(Strings.InvalidReferenceConflictFacts, ex.Message);
         }
     }
+}
 
-    private string AbsolutePath(string path) => Path.GetFullPath(Path.Combine(ProjectDirectory, path));
+internal sealed class PreparedConflictFacts
+{
+    private readonly Dictionary<string, ITaskItem> _files = new(StringComparer.Ordinal);
+    private readonly string _projectDirectory;
 
-    private static Version? ParseVersion(ITaskItem item, string name)
+    public PreparedConflictFacts(string projectDirectory, ITaskItem[] fileFacts)
+    {
+        _projectDirectory = projectDirectory;
+        foreach (ITaskItem fact in fileFacts)
+        {
+            _files.Add(AbsolutePath(fact.ItemSpec), fact);
+        }
+    }
+
+    public ConflictItem CreateItem(ITaskItem item, ConflictItemType type)
+        => new(item, type, () => ReadFileVersion(item, "AssemblyVersion"), () => ReadFileVersion(item, "FileVersion"));
+
+    public static void ValidateVersions(ITaskItem item)
+    {
+        ParseVersion(item, "AssemblyVersion");
+        ParseVersion(item, "FileVersion");
+    }
+
+    public static Version? ParseVersion(ITaskItem item, string name)
     {
         string value = item.GetMetadata(name);
         if (value.Length == 0)
@@ -171,4 +169,23 @@ public sealed class ResolvePreparedConflicts : TaskBase
         }
         return version;
     }
+
+    public static void RejectUnresolvedConflict(ConflictItem first, ConflictItem second)
+    {
+        if (first.SourcePath != second.SourcePath)
+        {
+            throw new FormatException($"SDK policy could not choose between '{first.DisplayName}' and '{second.DisplayName}'.");
+        }
+    }
+
+    private Version? ReadFileVersion(ITaskItem item, string name)
+    {
+        if (!_files.TryGetValue(AbsolutePath(item.ItemSpec), out ITaskItem? fact))
+        {
+            throw new FormatException($"Missing conflict version facts for '{item.ItemSpec}'; supply external facts or producer version metadata.");
+        }
+        return ParseVersion(fact, name);
+    }
+
+    private string AbsolutePath(string path) => Path.GetFullPath(Path.Combine(_projectDirectory, path));
 }

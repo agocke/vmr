@@ -7,7 +7,9 @@ using NuGet.Versioning;
 
 namespace Microsoft.DotNet.Arcade.Sdk;
 
-public class CompareVersions : Microsoft.Build.Utilities.Task
+[MSBuildDeclaredIOTask(SandboxVersion = 1)]
+[MSBuildMultiThreadableTask]
+public class CompareVersions : Task
 {
     [Required]
     public string Left { get; set; }
@@ -17,6 +19,10 @@ public class CompareVersions : Microsoft.Build.Utilities.Task
 
     [Output]
     public int Result { get; set; }
+
+    public ITaskItem[] DeclaredInputs { get; set; } = [];
+
+    public ITaskItem[] DeclaredOutputs { get; set; } = [];
 
     public override bool Execute()
     {

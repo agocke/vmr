@@ -153,6 +153,10 @@ Compiler tasks are in `src/Compilers/Core/MSBuildTask/`:
   success and independently materializes receipt-owned members. Do not run
   generators twice, redirect logical paths to scratch, or enumerate future
   generated files during construction. Ordinary compiler persistence is unchanged.
+  Keep the hardened output tree separate from checked-in compiler sources.
+  `Microsoft.CodeAnalysis.CSharp.csproj` uses the default intermediate tree
+  for hardened builds and excludes ordinary generator snapshots under `Generated`
+  from compilation.
 - `MapSourceRoots` is an audited zero-I/O construction task with explicit empty
   `DeclaredInputs` and `DeclaredOutputs` at its shipped call site. It computes
   mapped paths from supplied root metadata and `TaskEnvironment` project context;

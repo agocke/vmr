@@ -52,7 +52,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <WriteLinesToFile File="$(_NuGetAcquisitionRoot)Directory.Packages.props" Lines="&lt;Project /&gt;" Overwrite="true" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)NuGetAcquisitionInputs.proj;$(MSBuildThisFileDirectory)NuGetAcquisitionInputs.csproj"
           DestinationFiles="$(_NuGetAcquisitionRoot)Root.proj;$(_NuGetAcquisitionRoot)Library/Library.csproj" />
-    <Exec Command="$(_App) restore &quot;$(_NuGetAcquisitionRoot)Root.proj&quot; -bl:&quot;$(_NuGetAcquisitionRoot)restore.binlog&quot;" />
+    <Exec Command="$(_App) restore &quot;$(_NuGetAcquisitionRoot)Root.proj&quot; -p:RestoreUseStaticGraphEvaluation=true -bl:&quot;$(_NuGetAcquisitionRoot)restore.binlog&quot;" />
     <Delete Files="$(_NuGetAcquisitionRoot)Library/obj/nugetinputs/Library.csproj.g.props;$(_NuGetAcquisitionRoot)Library/obj/frameworkpackinputs/Library.csproj.g.props;$(_NuGetAcquisitionRoot)Library/obj/apicompatinputs/Library.csproj.g.props;$(_NuGetAcquisitionRoot)obj/genbuild/sdk-bindings/framework-pack-resources/inputs.g.props;$(_NuGetAcquisitionRoot)obj/genbuild/sdk-bindings/framework-pack-resources/platform-sdk-display-names.g.props" />
     <Exec Command="$(_App) restore &quot;$(_NuGetAcquisitionRoot)Root.proj&quot; -p:MSBuildRestoreGraphInputs=false -bl:&quot;$(_NuGetAcquisitionRoot)ordinary.binlog&quot;" />
     <Error Condition="Exists('$(_NuGetAcquisitionRoot)Library/obj/nugetinputs/Library.csproj.g.props') Or Exists('$(_NuGetAcquisitionRoot)Library/obj/frameworkpackinputs/Library.csproj.g.props') Or Exists('$(_NuGetAcquisitionRoot)Library/obj/apicompatinputs/Library.csproj.g.props') Or Exists('$(_NuGetAcquisitionRoot)obj/genbuild/sdk-bindings/framework-pack-resources/inputs.g.props') Or Exists('$(_NuGetAcquisitionRoot)obj/genbuild/sdk-bindings/framework-pack-resources/platform-sdk-display-names.g.props')"
@@ -274,6 +274,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <CallTarget Targets="TestResourceMetadata" />
     <CallTarget Targets="TestRuntimeResourceCompilation" />
     <CallTarget Targets="TestGlobalUsings" />
+    <CallTarget Targets="TestManagedPublish" />
     <CallTarget Targets="TestInternalsVisibleTo" />
     <CallTarget Targets="TestRuntimeGenAPI" />
     <CallTarget Targets="TestRuntimeForwardedTypes" />
@@ -360,6 +361,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <CallTarget Targets="TestConfiguredPreparation" />
     <CallTarget Targets="TestDiscoveryPreparation" />
     <CallTarget Targets="TestFrameworkBasics" />
+    <CallTarget Targets="TestRuntimePackAssets" />
     <CallTarget Targets="TestRuntimeReferences" />
     <CallTarget Targets="TestExplicitReferences" />
     <CallTarget Targets="TestRuntimeTrimming" />
@@ -648,6 +650,80 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
                       !Exists('$(_FrameworkBasicsRoot)Multiple/bin/Debug/net10.0/Multiple.dll') or
                       Exists('$(_FrameworkBasicsRoot)App/bin/Debug/net11.0/netstandard.dll')"
            Text="Independent execution must compile the package-backed library and combined targeting-pack inputs without copying reference facades." />
+  </Target>
+  <Target Name="TestManagedPublish">
+    <PropertyGroup>
+      <_ManagedPublishRoot>$([MSBuild]::NormalizeDirectory('$(_TestDirectory)', 'managed-publish'))</_ManagedPublishRoot>
+      <_ManagedPublishProject>&quot;$(_ManagedPublishRoot)ManagedPublish.csproj&quot; -p:MSBuildGraphRepositoryRoot=&quot;$(_ManagedPublishRoot)&quot; -p:_IsPublishing=true</_ManagedPublishProject>
+    </PropertyGroup>
+    <MakeDir Directories="$(_ManagedPublishRoot)" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)ManagedPublish.csproj;$(MSBuildThisFileDirectory)HelloWorld.cs" DestinationFolder="$(_ManagedPublishRoot)" />
+    <ItemGroup>
+      <_ManagedPublishText Include="always;different;never" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_ManagedPublishRoot)%(_ManagedPublishText.Identity).txt"
+                      Lines="%(_ManagedPublishText.Identity)" Overwrite="true" />
+    <Exec Command="$(_App) restore $(_ManagedPublishProject)" />
+    <Exec Command="$(_App) build $(_ManagedPublishProject) --backend ninja -t:Publish -p:PublishDir=published/" />
+    <Error Condition="Exists('$(_ManagedPublishRoot)published')"
+           Text="Constructing a Publish graph must not create the publish directory." />
+    <Exec WorkingDirectory="$(_ManagedPublishRoot)" Command="ninja -f obj/genbuild/build.ninja" />
+    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_ManagedPublishRoot)published/ManagedPublish.dll&quot;"
+          ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_ManagedPublishAppOutput" />
+    </Exec>
+    <Error Condition="'$(_ManagedPublishAppOutput)' != 'Hello from genbuild.'"
+           Text="The app copied by the Publish graph must run on the external runtime." />
+    <Exec Command="$(_App) restore $(_ManagedPublishProject) -t:Publish -p:MSBuildRestoreGraphInputs=false -p:PublishDir=ordinary/" />
+    <ItemGroup>
+      <_OrdinaryPublishedFile Include="$(_ManagedPublishRoot)ordinary/**/*" />
+      <_GraphPublishedFile Include="$(_ManagedPublishRoot)published/**/*" />
+      <_PublishedDataPath Include="source/HelloWorld.cs;data/always.txt;data/different.txt" />
+    </ItemGroup>
+    <Error Condition="'@(_OrdinaryPublishedFile->'%(RecursiveDir)%(Filename)%(Extension)')' != '@(_GraphPublishedFile->'%(RecursiveDir)%(Filename)%(Extension)')' or
+                      Exists('$(_ManagedPublishRoot)published/data/never.txt')"
+           Text="The Publish graph must copy the same files as ordinary Publish." />
+    <GetFileHash Files="@(_PublishedDataPath->'$(_ManagedPublishRoot)ordinary/%(Identity)')">
+      <Output TaskParameter="Items" ItemName="_OrdinaryPublishedData" />
+    </GetFileHash>
+    <GetFileHash Files="@(_PublishedDataPath->'$(_ManagedPublishRoot)published/%(Identity)')">
+      <Output TaskParameter="Items" ItemName="_GraphPublishedData" />
+    </GetFileHash>
+    <Error Condition="'@(_OrdinaryPublishedData->'%(FileHash)')' != '@(_GraphPublishedData->'%(FileHash)')'"
+           Text="Publish must preserve the compile and content files copied by each copy mode." />
+    <Exec Command="$(_App) build $(_ManagedPublishProject) --backend ninja -t:Publish -p:PublishDir=duplicate/ -p:TestDuplicatePublishPath=true -p:MSBuildEmitActionGraph=&quot;$(_ManagedPublishRoot)duplicate.ninja&quot; -flp:&quot;LogFile=$(_ManagedPublishRoot)duplicate.log;Verbosity=quiet&quot;"
+          IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="_DuplicatePublishExit" />
+    </Exec>
+    <Error Condition="'$(_DuplicatePublishExit)' == '0' or Exists('$(_ManagedPublishRoot)duplicate.ninja') or
+                      !$([System.IO.File]::ReadAllText('$(_ManagedPublishRoot)duplicate.log').Contains('NETSDK1152'))"
+           Text="Hardened Publish must reject duplicate destinations with the ordinary SDK diagnostic." />
+  </Target>
+  <Target Name="TestRuntimePackAssets">
+    <PropertyGroup>
+      <_RuntimePackRoot>$([MSBuild]::NormalizeDirectory('$(_TestDirectory)', 'runtime-pack-assets'))</_RuntimePackRoot>
+      <_RuntimePackArguments>-p:MSBuildGraphRepositoryRoot=&quot;$(_RuntimePackRoot)&quot; -p:TestRuntimePack=true</_RuntimePackArguments>
+    </PropertyGroup>
+    <MakeDir Directories="$(_RuntimePackRoot)" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)FrameworkBasics.csproj" DestinationFiles="$(_RuntimePackRoot)App.csproj" />
+    <Exec Command="$(_App) restore &quot;$(_RuntimePackRoot)App.csproj&quot; $(_RuntimePackArguments)" />
+    <Exec Command="$(_App) restore &quot;$(_RuntimePackRoot)App.csproj&quot; $(_RuntimePackArguments) -t:CheckRuntimePackAssets -p:RuntimePackResult=ordinary.txt" />
+    <Exec Command="$(_App) build &quot;$(_RuntimePackRoot)App.csproj&quot; --backend ninja $(_RuntimePackArguments) -p:BuildDependsOn=CheckRuntimePackAssets -p:RuntimePackResult=prepared.txt -p:MSBuildEmitActionGraph=&quot;$(_RuntimePackRoot)build.ninja&quot;" />
+    <Error Condition="Exists('$(_RuntimePackRoot)prepared.txt')"
+           Text="Runtime-pack selection must not execute graph actions during construction." />
+    <Exec WorkingDirectory="$(_RuntimePackRoot)" Command="ninja -f build.ninja" />
+    <GetFileHash Files="$(_RuntimePackRoot)ordinary.txt;$(_RuntimePackRoot)prepared.txt">
+      <Output TaskParameter="Items" ItemName="_RuntimePackResultHash" />
+    </GetFileHash>
+    <Error Condition="'@(_RuntimePackResultHash->'%(FileHash)'->Distinct()->Count())' != '1'"
+           Text="Prepared runtime-pack assets must match ordinary MSBuild asset paths and metadata." />
+    <Exec Command="$(_App) build &quot;$(_RuntimePackRoot)App.csproj&quot; --backend ninja $(_RuntimePackArguments) -p:BuildDependsOn=CheckRuntimePackAssets -p:TestMissingRuntimeList=true -p:RuntimePackResult=missing.txt -p:MSBuildEmitActionGraph=&quot;$(_RuntimePackRoot)missing.ninja&quot; -flp:&quot;LogFile=$(_RuntimePackRoot)missing.log;Verbosity=quiet&quot;"
+          IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="_MissingRuntimeListExit" />
+    </Exec>
+    <Error Condition="'$(_MissingRuntimeListExit)' == '0' or Exists('$(_RuntimePackRoot)missing.ninja') or
+                      !$([System.IO.File]::ReadAllText('$(_RuntimePackRoot)missing.log').Contains('NETSDK1109'))"
+           Text="A runtime manifest marked missing during acquisition must not be rediscovered from the package cache." />
   </Target>
   <Target Name="TestConfiguredPreparation">
     <PropertyGroup>
@@ -1216,8 +1292,10 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <WriteLinesToFile File="$(_AsnRoot)%(_AsnImport.Identity)" Lines="&lt;Project /&gt;" Overwrite="true" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)RuntimeAsn.proj" DestinationFolder="$(_AsnRoot)%(_AsnCase.Identity)" />
     <WriteLinesToFile File="$(_AsnRoot)%(_AsnCase.Identity)/manual.cs" Lines="class Manual { }" Overwrite="true" />
-    <Copy SourceFiles="$(_AsnSource)AlgorithmIdentifierAsn.xml;$(_AsnSource)AlgorithmIdentifierAsn.xml.cs;$(_AsnSource)DssParms.xml;$(_AsnSource)DssParms.xml.cs"
+    <Copy SourceFiles="$(_AsnSource)AlgorithmIdentifierAsn.xml;$(_AsnSource)DssParms.xml"
           DestinationFolder="$(_AsnRoot)%(_AsnCase.Identity)/inputs" />
+    <Copy SourceFiles="$(_AsnSource)AlgorithmIdentifierAsn.xml.cs;$(_AsnSource)DssParms.xml.cs"
+          DestinationFolder="$(_AsnRoot)action/inputs" />
     <GetFileHash Files="$(_AsnRoot)action/inputs/AlgorithmIdentifierAsn.xml.cs;$(_AsnRoot)action/inputs/DssParms.xml.cs">
       <Output TaskParameter="Items" ItemName="_AsnCheckedInBefore" />
     </GetFileHash>
@@ -1591,6 +1669,10 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
       <_XlfRoot>$(_TestDirectory)xlf/</_XlfRoot>
       <_XlfArguments>-p:XliffTargetsDirectory=&quot;$(_AppDirectory)/toolset/Arcade/XliffTasks/build&quot;</_XlfArguments>
     </PropertyGroup>
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)XlfLocalization.proj" DestinationFolder="$(_XlfRoot)empty" />
+    <Exec Command="$(_App) build &quot;$(_XlfRoot)empty/XlfLocalization.proj&quot; $(_XlfArguments) -p:NoXlfInputs=true -p:MSBuildEmitActionGraph=&quot;$(_XlfRoot)empty/build.ninja&quot;" />
+    <Error Condition="$([System.IO.File]::ReadAllText('$(_XlfRoot)empty/build.ninja').Contains('TranslateSource'))"
+           Text="A project with no localizable inputs must not add translation actions." />
     <ItemGroup>
       <_XlfCase Include="normal;preserve" />
       <_XlfDirectory Include="@(_XlfCase->'$(_XlfRoot)%(Identity)/action/');@(_XlfCase->'$(_XlfRoot)%(Identity)/ordinary/')" />
@@ -1925,17 +2007,23 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
       <_PackageSeedArguments>-p:DirectoryBuildPropsPath=&quot;$(_PackageRoot)Directory.Build.props&quot; -p:DirectoryBuildTargetsPath=&quot;$(_PackageRoot)Directory.Build.targets&quot; -p:DirectoryPackagesPropsPath=&quot;$(_PackageRoot)Directory.Packages.props&quot; -p:RestoreSources=&quot;$(_PackageRoot)feed&quot;</_PackageSeedArguments>
       <_PackageArguments>$(_PackageSeedArguments) -p:RestorePackagesPath=&quot;$(_PackageRoot)packages&quot;</_PackageArguments>
     </PropertyGroup>
-    <MakeDir Directories="$(_PackageRoot)seed;$(_PackageRoot)feed;$(_PackageRoot)package/ref/net11.0;$(_PackageRoot)package/lib/net11.0;$(_PackageRoot)package/analyzers/dotnet/roslyn4.0/cs;$(_PackageRoot)package/analyzers/dotnet/roslyn99.0/cs;$(_PackageRoot)package/analyzers/dotnet/vb;$(_PackageRoot)app" />
+    <MakeDir Directories="$(_PackageRoot)seed;$(_PackageRoot)generator-seed;$(_PackageRoot)feed;$(_PackageRoot)package/ref/net11.0;$(_PackageRoot)package/lib/net11.0;$(_PackageRoot)package/analyzers/dotnet/roslyn4.0/cs;$(_PackageRoot)package/analyzers/dotnet/roslyn99.0/cs;$(_PackageRoot)package/analyzers/dotnet/vb;$(_PackageRoot)app" />
     <WriteLinesToFile File="$(_PackageRoot)Directory.Build.props" Lines="&lt;Project /&gt;" Overwrite="true" />
     <WriteLinesToFile File="$(_PackageRoot)Directory.Build.targets" Lines="&lt;Project /&gt;" Overwrite="true" />
     <WriteLinesToFile File="$(_PackageRoot)Directory.Packages.props" Lines="&lt;Project /&gt;" Overwrite="true" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)HelloWorld.csproj" DestinationFolder="$(_PackageRoot)seed" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)HelloWorld.csproj" DestinationFolder="$(_PackageRoot)generator-seed" />
     <Exec Command="$(_App) restore &quot;$(_PackageRoot)seed/HelloWorld.csproj&quot; $(_PackageSeedArguments) -bl:&quot;$(_PackageRoot)seed.binlog&quot;" />
+    <Exec Command="$(_App) restore &quot;$(_PackageRoot)generator-seed/HelloWorld.csproj&quot; $(_PackageSeedArguments) -p:TargetFramework=net10.0 -bl:&quot;$(_PackageRoot)generator-seed.binlog&quot;" />
     <MSBuild Projects="$(MSBuildThisFileDirectory)FrameworkPackInputs.proj"
              Properties="FrameworkPackInputs=$(_PackageRoot)seed/obj/frameworkpackinputs/HelloWorld.csproj.g.props">
       <Output TaskParameter="TargetOutputs" ItemName="_PackageCompilerReference" />
     </MSBuild>
-    <XmlPeek XmlInputPath="$(_PackageRoot)seed/obj/nugetinputs/Debug/AnyCPU/net11.0/HelloWorld.csproj.g.props" Query="/Project/ItemGroup/_NuGetInput[@Include='%2524/project/restore/packagesPath']/Value/text()">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)FrameworkPackInputs.proj"
+             Properties="FrameworkPackInputs=$(_PackageRoot)generator-seed/obj/frameworkpackinputs/HelloWorld.csproj.g.props;FrameworkPackTargetFramework=net10.0">
+      <Output TaskParameter="TargetOutputs" ItemName="_PackageGeneratorReference" />
+    </MSBuild>
+    <XmlPeek XmlInputPath="$(_PackageRoot)seed/obj/nugetinputs/HelloWorld.csproj.g.props" Query="/Project/ItemGroup/_NuGetInput[@Include='%2524/project/restore/packagesPath']/Value/text()">
       <Output TaskParameter="Result" PropertyName="_PackageSeedCache" />
     </XmlPeek>
     <PropertyGroup>
@@ -1947,8 +2035,9 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <Error Condition="'@(_PackageFrameworkArchive->Count())' != '2'" Text="The standalone toolset's matching framework archives must be available locally for this offline fixture." />
     <Copy SourceFiles="@(_PackageFrameworkArchive)" DestinationFolder="$(_PackageRoot)feed" />
     <WriteLinesToFile File="$(_PackageRoot)compile.rsp" Lines="@(_PackageCompilerReference->'-r:&quot;%(Identity)&quot;')" Overwrite="true" />
+    <WriteLinesToFile File="$(_PackageRoot)generator.rsp" Lines="@(_PackageGeneratorReference->'-r:&quot;%(Identity)&quot;')" Overwrite="true" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:library -deterministic+ -out:&quot;$(_PackageRoot)package/lib/net11.0/PackageApi.dll&quot; -refout:&quot;$(_PackageRoot)package/ref/net11.0/PackageApi.dll&quot; -debug:portable -pdb:&quot;$(_PackageRoot)package/lib/net11.0/PackageApi.pdb&quot; @&quot;$(_PackageRoot)compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)PackageLibrary.cs&quot;" />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:library -deterministic+ -out:&quot;$(_PackageRoot)package/analyzers/dotnet/roslyn4.0/cs/PackageGenerator.dll&quot; -r:&quot;$(_AppDirectory)/toolset/Roslyn/bincore/Microsoft.CodeAnalysis.dll&quot; @&quot;$(_PackageRoot)compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)PackageGenerator.cs&quot;" />
+    <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:library -deterministic+ -out:&quot;$(_PackageRoot)package/analyzers/dotnet/roslyn4.0/cs/PackageGenerator.dll&quot; -r:&quot;$(_AppDirectory)/toolset/Roslyn/bincore/Microsoft.CodeAnalysis.dll&quot; @&quot;$(_PackageRoot)generator.rsp&quot; &quot;$(MSBuildThisFileDirectory)PackageGenerator.cs&quot;" />
     <Copy SourceFiles="$(_PackageRoot)package/analyzers/dotnet/roslyn4.0/cs/PackageGenerator.dll" DestinationFolder="$(_PackageRoot)package/analyzers/dotnet/roslyn99.0/cs" />
     <WriteLinesToFile File="$(_PackageRoot)package/analyzers/dotnet/vb/NotAnAnalyzer.dll" Lines="Wrong-language assets must never be loaded." Overwrite="true" />
     <WriteLinesToFile File="$(_PackageRoot)package/GenBuild.Smoke.Package.nuspec"
@@ -1956,8 +2045,8 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <ZipDirectory SourceDirectory="$(_PackageRoot)package" DestinationFile="$(_PackageRoot)feed/GenBuild.Smoke.Package.1.0.0.nupkg" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)PackageReferences.csproj;$(MSBuildThisFileDirectory)PackageProgram.cs" DestinationFolder="$(_PackageRoot)app" />
     <Exec Command="$(_App) restore &quot;$(_PackageRoot)app/PackageReferences.csproj&quot; $(_PackageArguments) -bl:&quot;$(_PackageRoot)restore.binlog&quot;" />
-    <Error Condition="Exists('$(_PackageRoot)app/bin') or !Exists('$(_PackageRoot)app/obj/nugetinputs/Debug/AnyCPU/net11.0/PackageReferences.csproj.g.props')" Text="Package preparation must capture context without compiling the consumer." />
-    <XmlPeek XmlInputPath="$(_PackageRoot)app/obj/nugetinputs/Debug/AnyCPU/net11.0/PackageReferences.csproj.g.props" Query="/Project/PropertyGroup/_NuGetPackageContextVersion/text()">
+    <Error Condition="Exists('$(_PackageRoot)app/bin') or !Exists('$(_PackageRoot)app/obj/nugetinputs/PackageReferences.csproj.g.props')" Text="Package preparation must capture context without compiling the consumer." />
+    <XmlPeek XmlInputPath="$(_PackageRoot)app/obj/nugetinputs/PackageReferences.csproj.g.props" Query="/Project/PropertyGroup/_NuGetPackageContextVersion/text()">
       <Output TaskParameter="Result" PropertyName="_PackageContextVersion" />
     </XmlPeek>
     <Error Condition="'$(_PackageContextVersion)' != '1'" Text="Restore must capture the package-discovery context." />
@@ -2307,10 +2396,10 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
                       !$([System.IO.File]::ReadAllText('$(_AnalyzerAction)%(_AnalyzerInvalid.Identity).log').Contains('NETSDK1255'))"
            Text="Disabled generated version attributes must not be advertised as future assembly facts." />
     <Error Condition="Exists('$(_AnalyzerAction)app/bin') or Exists('$(_AnalyzerAction)low/bin') or Exists('$(_AnalyzerAction)high/bin') or
-                      Exists('$(_AnalyzerAction)low/obj/Debug/net11.0/Conflict.Generator.dll') or Exists('$(_AnalyzerAction)high/obj/Debug/net11.0/Conflict.Generator.dll')"
+                      Exists('$(_AnalyzerAction)low/obj/Debug/net10.0/Conflict.Generator.dll') or Exists('$(_AnalyzerAction)high/obj/Debug/net10.0/Conflict.Generator.dll')"
            Text="Analyzer conflict selection must not compile or read the future generators." />
     <Exec WorkingDirectory="$(_AnalyzerAction)" Command="ninja -f build.ninja" />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AnalyzerAction)app/bin/Debug/net11.0/App.dll&quot; &quot;$(_AnalyzerAction)high/bin/Debug/net11.0/Conflict.Generator.dll&quot;"
+    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AnalyzerAction)app/bin/Debug/net11.0/App.dll&quot; &quot;$(_AnalyzerAction)high/bin/Debug/net10.0/Conflict.Generator.dll&quot;"
           ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="_AnalyzerOutput" />
     </Exec>
@@ -2321,7 +2410,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     </Exec>
     <Error Condition="!$(_AnalyzerNoWork.Contains('no work to do'))" Text="The analyzer project-reference graph must settle to no work." />
     <Exec Command="$(_App) restore &quot;$(_AnalyzerRoot)ordinary/app/App.csproj&quot; $(_AnalyzerArguments) -t:Build -p:MSBuildRestoreGraphInputs=false -p:UseSharedCompilation=false -bl:&quot;$(_AnalyzerRoot)ordinary/build.binlog&quot;" />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AnalyzerRoot)ordinary/app/bin/Debug/net11.0/App.dll&quot; &quot;$(_AnalyzerRoot)ordinary/high/bin/Debug/net11.0/Conflict.Generator.dll&quot;"
+    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_AnalyzerRoot)ordinary/app/bin/Debug/net11.0/App.dll&quot; &quot;$(_AnalyzerRoot)ordinary/high/bin/Debug/net10.0/Conflict.Generator.dll&quot;"
           ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="_AnalyzerOrdinaryOutput" />
     </Exec>
@@ -2514,13 +2603,13 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <WriteLinesToFile File="$(_GlobalUsingsRoot)Directory.Build.props" Lines="&lt;Project /&gt;" Overwrite="true" />
     <WriteLinesToFile File="$(_GlobalUsingsRoot)Directory.Build.targets" Lines="&lt;Project /&gt;" Overwrite="true" />
     <WriteLinesToFile File="$(_GlobalUsingsRoot)Directory.Packages.props" Lines="&lt;Project /&gt;" Overwrite="true" />
-    <Copy SourceFiles="$(MSBuildThisFileDirectory)HelloWorld.csproj;$(MSBuildThisFileDirectory)HelloWorld.cs" DestinationFolder="$(_GlobalUsingsRoot)" />
-    <Exec Command="$(_App) restore &quot;$(_GlobalUsingsRoot)HelloWorld.csproj&quot; $(_GlobalUsingsArguments)" />
-    <Exec Command="$(_App) build &quot;$(_GlobalUsingsRoot)HelloWorld.csproj&quot; $(_GlobalUsingsArguments) -p:MSBuildEmitActionGraph=&quot;$(_GlobalUsingsGraph)&quot;" />
-    <Error Condition="!Exists('$(_GlobalUsingsGraph)') or Exists('$(_GlobalUsingsRoot)obj/Debug/net11.0/HelloWorld.dll') or Exists('$(_GlobalUsingsRoot)bin/Debug/net11.0/HelloWorld.dll')"
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)GlobalUsings.csproj;$(MSBuildThisFileDirectory)GlobalUsings.cs" DestinationFolder="$(_GlobalUsingsRoot)" />
+    <Exec Command="$(_App) restore &quot;$(_GlobalUsingsRoot)GlobalUsings.csproj&quot; $(_GlobalUsingsArguments)" />
+    <Exec Command="$(_App) build &quot;$(_GlobalUsingsRoot)GlobalUsings.csproj&quot; --backend ninja $(_GlobalUsingsArguments) -p:MSBuildEmitActionGraph=&quot;$(_GlobalUsingsGraph)&quot;" />
+    <Error Condition="!Exists('$(_GlobalUsingsGraph)') or Exists('$(_GlobalUsingsRoot)obj/Debug/net11.0/GlobalUsings.dll') or Exists('$(_GlobalUsingsRoot)bin/Debug/net11.0/GlobalUsings.dll')"
            Text="Global-using graph construction must emit the graph without compiling the project." />
     <Exec WorkingDirectory="$(_GlobalUsingsRoot)" Command="ninja -f build.ninja" />
-    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_GlobalUsingsRoot)bin/Debug/net11.0/HelloWorld.dll&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
+    <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_GlobalUsingsRoot)bin/Debug/net11.0/GlobalUsings.dll&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" ItemName="_GlobalUsingsOutput" />
     </Exec>
     <Error Condition="'@(_GlobalUsingsOutput)' != 'Hello from genbuild.'"
@@ -3412,7 +3501,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
   <Target Name="TestRuntimeLinkerXml">
     <PropertyGroup>
       <_LinkerXmlRoot>$(_TestDirectory)linker-xml/</_LinkerXmlRoot>
-      <_LinkerXmlArguments>-p:TestCombine=true -p:MSBuildGraphRepositoryRoot=&quot;$(_LinkerXmlRoot)&quot; -p:ArcadeBuildTasksProps=&quot;$(_AppDirectory)/toolset/Arcade/Sdk/tools/BuildTasks.props&quot; -p:RuntimeILLinkTargets=&quot;$(MSBuildThisFileDirectory)../../src/runtime/eng/illink.targets&quot; -p:RuntimeResourcesTemplate=&quot;$(MSBuildThisFileDirectory)../../src/runtime/eng/ILLink.Substitutions.Resources.template&quot; -p:RuntimeILLinkSourceDirectory=&quot;$(MSBuildThisFileDirectory)../../src/runtime/src/tools/illink/src/ILLink.Tasks/&quot; -p:TaskReferenceDirectory=&quot;$(MSBuildBinPath)&quot;</_LinkerXmlArguments>
+      <_LinkerXmlArguments>-p:TestCombine=true -p:MSBuildGraphRepositoryRoot=&quot;$(_LinkerXmlRoot)&quot; -p:ArcadeBuildTasksProps=&quot;$(_AppDirectory)/toolset/Arcade/Sdk/tools/BuildTasks.props&quot; -p:RuntimeILLinkTargets=&quot;$(MSBuildThisFileDirectory)../../src/runtime/eng/illink.targets&quot; -p:RuntimeResourcesTemplate=&quot;$(MSBuildThisFileDirectory)../../src/runtime/eng/ILLink.Substitutions.Resources.template&quot; -p:RuntimeILLinkSourceDirectory=&quot;$(MSBuildThisFileDirectory)../../src/runtime/src/tools/illink/src/ILLink.Tasks/&quot; -p:TaskReferenceDirectory=&quot;$(_AppDirectory)/toolset/ref&quot; -p:UseSharedCompilation=false</_LinkerXmlArguments>
     </PropertyGroup>
     <ItemGroup>
       <_LinkerXmlDirectory Include="$(_LinkerXmlRoot)action/;$(_LinkerXmlRoot)ordinary/" />
@@ -3429,7 +3518,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
                       Exists('$(_LinkerXmlRoot)action/obj/descriptor.xml') or Exists('$(_LinkerXmlRoot)action/out/ILLink.Substitutions.xml')"
            Text="Construction must leave the XML combiner assembly, future XML inputs and products absent." />
     <Exec WorkingDirectory="$(_LinkerXmlRoot)action" Command="ninja -f build.ninja &quot;$(_LinkerXmlRoot)action/out/%(_LinkerXmlOutput.Identity)&quot;" />
-    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; msbuild &quot;$(_LinkerXmlRoot)ordinary/RuntimeResourceSubstitutions.proj&quot; -t:Restore,Build $(_LinkerXmlArguments) -m:1 -nr:false -v:quiet" />
+    <Exec Command="$(_App) restore &quot;$(_LinkerXmlRoot)ordinary/RuntimeResourceSubstitutions.proj&quot; -t:Build -p:MSBuildRestoreGraphInputs=false $(_LinkerXmlArguments)" />
     <GetFileHash Files="$(_LinkerXmlRoot)action/out/%(_LinkerXmlOutput.Identity)">
       <Output TaskParameter="Items" ItemName="_LinkerXmlActionHash" />
     </GetFileHash>
@@ -3437,7 +3526,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
       <Output TaskParameter="Items" ItemName="_LinkerXmlOrdinaryHash" />
     </GetFileHash>
     <Error Condition="'@(_LinkerXmlActionHash->'%(FileHash)')' != '@(_LinkerXmlOrdinaryHash->'%(FileHash)')'"
-           Text="The future XML combiner must match stock SDK descriptor/substitution/attribute bytes." />
+           Text="The future XML combiner must match ordinary MSBuild descriptor/substitution/attribute bytes." />
     <Message Importance="high" Text="Runtime linker XML checks passed: future combiner assembly and XML producers, selected outputs, descriptor/substitution/attribute bytes and static FileWrites." />
   </Target>
   <Target Name="TestRuntimeResourceSubstitutions">
@@ -3960,13 +4049,51 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
           DestinationFiles="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.runtimeconfig.json" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.dll&quot;" />
   </Target>
-  <Target Name="TestCsc">
+  <Target Name="_PrepareCscFrameworkInputs">
     <MakeDir Directories="$(_TestDirectory)csc" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)HelloWorld.csproj" DestinationFolder="$(_TestDirectory)csc" />
     <WriteLinesToFile File="$(_TestDirectory)csc/Directory.Build.props" Lines="&lt;Project /&gt;" Overwrite="true" />
     <WriteLinesToFile File="$(_TestDirectory)csc/Directory.Build.targets" Lines="&lt;Project /&gt;" Overwrite="true" />
     <WriteLinesToFile File="$(_TestDirectory)csc/Directory.Packages.props" Lines="&lt;Project /&gt;" Overwrite="true" />
     <Exec Command="$(_App) restore &quot;$(_TestDirectory)csc/HelloWorld.csproj&quot;" />
+    <MSBuild Projects="$(MSBuildThisFileDirectory)FrameworkPackInputs.proj" Targets="WriteFixtureInputs"
+             Properties="FrameworkPackInputs=$(_TestDirectory)csc/obj/frameworkpackinputs/HelloWorld.csproj.g.props;FrameworkFixtureInputs=$(_TestDirectory)csc/FrameworkInputs.props" />
+  </Target>
+  <Target Name="TestPublishedNativeTaskClient" DependsOnTargets="_PrepareCscFrameworkInputs">
+    <Error Condition="!$([MSBuild]::IsOSPlatform('Linux')) or '$(GenBuildTestNativeTaskClient)' == ''"
+           Text="Supply GenBuildTestNativeTaskClient pointing to the hardened Native AOT publish or install output on Linux." />
+    <PropertyGroup>
+      <_NativeClientFixture>$(_TestDirectory)csc/published-client/project/</_NativeClientFixture>
+      <_NativeClientGraph>$(_NativeClientFixture)obj/genbuild/build.ninja</_NativeClientGraph>
+      <_NativeClient>$([System.IO.Path]::GetFullPath('$(GenBuildTestNativeTaskClient)'))</_NativeClient>
+    </PropertyGroup>
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)Csc.proj;$(MSBuildThisFileDirectory)Csc.cs;$(_TestDirectory)csc/FrameworkInputs.props"
+          DestinationFiles="$(_NativeClientFixture)Csc.proj;$(_NativeClientFixture)Program.cs;$(_NativeClientFixture)FrameworkInputs.props" />
+    <Exec Command="$(_App) restore &quot;$(_NativeClientFixture)Csc.proj&quot;" />
+    <Exec Command="$(_App) build &quot;$(_NativeClientFixture)Csc.proj&quot; --backend ninja" />
+    <Exec WorkingDirectory="$(_NativeClientFixture)" Command="ninja -f obj/genbuild/build.ninja" />
+    <GetFileHash Files="$(_NativeClientFixture)obj/Hello.dll;$(_NativeClientFixture)obj/Hello.pdb">
+      <Output TaskParameter="Items" ItemName="_NativeClientBaseline" />
+    </GetFileHash>
+    <Exec Command="$(_App) build &quot;$(_NativeClientFixture)Csc.proj&quot; --backend ninja -p:UseSharedCompilation=true -p:MSBuildActionTaskClient=&quot;$(_NativeClient)&quot;" />
+    <Error Condition="!$([System.IO.File]::ReadAllText('$(_NativeClientGraph)').Contains('$(_NativeClient)'))"
+           Text="The persistent compiler graph did not select the newly published client." />
+    <Exec WorkingDirectory="$(_NativeClientFixture)" Command="ninja -f obj/genbuild/build.ninja -t clean &amp;&amp; ninja -f obj/genbuild/build.ninja"
+          ConsoleToMSBuild="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_NativeClientLog" />
+    </Exec>
+    <Exec Command="env -i &quot;$(_NativeClient)&quot; --shutdown" />
+    <Exec Condition="$(_NativeClientLog.Contains('CompilerServer: server - server processed compilation'))"
+          Command="env -i &quot;$(GenBuildTestHost)&quot; exec --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/VBCSCompiler.dll&quot; -shutdown" />
+    <GetFileHash Files="$(_NativeClientFixture)obj/Hello.dll;$(_NativeClientFixture)obj/Hello.pdb">
+      <Output TaskParameter="Items" ItemName="_NativeClientResult" />
+    </GetFileHash>
+    <Error Condition="!$(_NativeClientLog.Contains('CompilerServer: server - server processed compilation')) or
+                      '@(_NativeClientBaseline->'%(FileHash)')' != '@(_NativeClientResult->'%(FileHash)')'"
+           Text="The Native AOT client must use persistent compilation and produce the same assembly and PDB as isolated compilation." />
+    <Message Importance="high" Text="Published Native AOT client used the compiler server and matched isolated DLL and PDB hashes." />
+  </Target>
+  <Target Name="TestCsc" DependsOnTargets="_PrepareCscFrameworkInputs">
     <ItemGroup>
       <_CscCase Include="short;another much longer checkout;embedded;compiler-error;ordinary;determinism;paths;response;generated-directory;signed;resource-graph;resource-ordinary;resource-linked;resource-typed;resource-source;resource-tool;resource-runtime;resource-architecture;resource-preserialized;resource-preserialized-typed;resource-accessors;resource-accessors-ordinary;resource-accessors-language;skip-analyzers;skip-analyzers-ordinary;skip-analyzers-compiler-error" />
       <_CscRoot Include="@(_CscCase->'$(_TestDirectory)csc/%(Identity)/project/')" />
@@ -3978,8 +4105,6 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <MakeDir Directories="@(_CscRoot)" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)Csc.proj" DestinationFiles="%(_CscRoot.Identity)Csc.proj" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)Csc.cs" DestinationFiles="%(_CscRoot.Identity)Program.cs" />
-    <MSBuild Projects="$(MSBuildThisFileDirectory)FrameworkPackInputs.proj" Targets="WriteFixtureInputs"
-             Properties="FrameworkPackInputs=$(_TestDirectory)csc/obj/frameworkpackinputs/HelloWorld.csproj.g.props;FrameworkFixtureInputs=$(_TestDirectory)csc/FrameworkInputs.props" />
     <Copy SourceFiles="$(_TestDirectory)csc/FrameworkInputs.props" DestinationFiles="%(_CscRoot.Identity)FrameworkInputs.props" />
     <XmlPeek XmlInputPath="$(_AppDirectory)/toolset/Microsoft.Common.CurrentVersion.targets"
              Query="/Project/Target[@Name='ResolveKeySource']">

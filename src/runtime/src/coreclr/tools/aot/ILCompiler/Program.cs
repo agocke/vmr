@@ -75,6 +75,20 @@ namespace ILCompiler
             if (outputFilePath == null)
                 throw new CommandLineException("Output filename must be specified (--out <file>)");
 
+            string incompleteOutput = null;
+            try
+            {
+                return Run(outputFilePath, ref incompleteOutput);
+            }
+            finally
+            {
+                if (incompleteOutput is not null)
+                    DeleteIncompleteOutput(incompleteOutput);
+            }
+        }
+
+        private int Run(string outputFilePath, ref string incompleteOutput)
+        {
             var suppressedWarningCategories = new List<string>();
             if (Get(_command.NoTrimWarn))
                 suppressedWarningCategories.Add(MessageSubCategory.TrimAnalysis);
@@ -130,6 +144,9 @@ namespace ILCompiler
 
             typeSystemContext.InputFilePaths = _command.Result.GetValue(_command.InputFilePaths);
             typeSystemContext.ReferenceFilePaths = Get(_command.ReferenceFiles);
+            if (_command.Result.GetResult(_command.PdbFiles) is not null)
+                typeSystemContext.SetExplicitPdbPaths(Get(_command.PdbFiles));
+
             if (!typeSystemContext.InputFilePaths.ContainsKey(systemModuleName)
                 && !typeSystemContext.ReferenceFilePaths.ContainsKey(systemModuleName))
                 throw new CommandLineException($"System module {systemModuleName} does not exists. Make sure that you specify --systemmodule");
@@ -649,9 +666,13 @@ namespace ILCompiler
             if (sourceLinkFileName != null)
                 dumpers.Add(new SourceLinkWriter(sourceLinkFileName));
 
-            // Write to a temporary file and rename on success to avoid leaving partial files on failure
-            string tempOutputFilePath = outputFilePath + ".tmp";
-            CompilationResults compilationResults = compilation.Compile(tempOutputFilePath, ObjectDumper.Compose(dumpers));
+            // Ordinary invocations publish by rename; a graph executor can own the final output instead.
+            bool directOutput = Get(_command.DirectOutput);
+            string compilationOutput = directOutput ? outputFilePath : outputFilePath + ".tmp";
+            if (directOutput)
+                incompleteOutput = compilationOutput;
+
+            CompilationResults compilationResults = compilation.Compile(compilationOutput, ObjectDumper.Compose(dumpers));
             string exportsFile = Get(_command.ExportsFile);
             if (exportsFile != null)
             {
@@ -726,27 +747,29 @@ namespace ILCompiler
 
             preinitManager.LogStatistics(logger);
 
-            // If errors were produced (including warnings treated as errors), delete the temporary file
-            // and return error code to avoid misleading build systems into thinking the compilation succeeded.
             if (logger.HasLoggedErrors)
             {
-                try
-                {
-                    File.Delete(tempOutputFilePath);
-                }
-                catch
-                {
-                    // If we can't delete the temp file, there's not much we can do.
-                    // The compilation will still fail due to logged errors.
-                }
-
+                if (!directOutput)
+                    DeleteIncompleteOutput(compilationOutput);
                 return 1;
             }
 
-            // Rename the temporary file to the final output file
-            File.Move(tempOutputFilePath, outputFilePath, overwrite: true);
-
+            if (!directOutput)
+                File.Move(compilationOutput, outputFilePath, overwrite: true);
+            incompleteOutput = null;
             return 0;
+        }
+
+        private static void DeleteIncompleteOutput(string path)
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                // Preserve the compilation error.
+            }
         }
 
         private static void DiffCompilationResults<T>(ref bool result, IEnumerable<T> set1, IEnumerable<T> set2, string prefix,

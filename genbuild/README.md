@@ -26,6 +26,34 @@ On Unix the build also publishes a small [Native AOT client](task-client)
 for the build machine's RID, so it needs the Native AOT linker prerequisites.
 Only the client is native; the app, task host and compiler server use an
 external runtime. The build does not produce the full SDK, templates or workloads.
+Bootstrap still uses ordinary Native AOT Publish. The experimental hardened
+`Publish` target for the client supports Linux x64 and a GNU linker toolchain.
+Use the source `Microsoft.DotNet.ILCompiler.SingleEntry.targets` and matching
+`ILCompiler.Build.Tasks.dll`, and supply `IlcToolsPath` and `IlcToolInput` for a
+managed ILC with `--direct-output` and `--pdb-files`. The graph supplies the
+portable PDBs explicitly so ILC does not probe paths from the pack producer's
+machine. The ILC, JIT, JIT interface, Native AOT
+private assemblies and native runtime must come from compatible builds. Mixing
+a source compiler with an older runtime pack can link successfully but fail at
+startup. The bootstrap package compiler does not support the graph options.
+Acquire the NuGet pack facts with the same project properties before generating
+the graph.
+
+Linking takes an absolute `CppCompilerAndLinker`, a `NativeLinkToolPath` for
+the driver's child tools, and explicit `NativeLinkToolInput` files (including
+the linker, startup objects, and system libraries). Additional files read by
+the linker belong in `NativeLinkInput`. Publication takes an absolute
+`NativeInstallTool` (`install`); stripping also takes an absolute `ObjCopyName`.
+Use a tracked toolchain location for cacheable BuildXL builds:
+files outside BuildXL's tracked mounts, for example GCC helpers in
+`/usr/libexec`, can be reported as untracked. Linking, symbol extraction,
+stripping and installation use separate graph outputs; setting
+`GenBuildToolsetDirectory` installs the client into `action-host/`.
+To verify a published client rather than just its output files, run
+`genbuild/tests/Smoke.proj -t:TestPublishedNativeTaskClient` with
+`GenBuildTestNativeTaskClient` pointing to the executable and `GenBuildApp`
+pointing to a freshly assembled toolset. The test compares persistent
+compiler-server output with isolated compilation.
 
 `genbuild.proj` is the complete build entry point. `genbuild.csproj` only compiles
 the CLI; building that project alone does not assemble its toolset.
@@ -57,10 +85,16 @@ project outputs. The `GenBuildMSBuildArtifactsDirectory`,
 `GenBuildSourceLinkArtifactsDirectory` and `GenBuildArcadeArtifactsDirectory`
 properties select component build and assembly roots. Standalone Arcade's
 NuGet project references use `GenBuildArcadeNuGetArtifactsDirectory`.
+For hardened Arcade component probes, bind `TargetFrameworksLibrary=net10.0`
+and `ArtifactsDirectory` globally for both Restore and Build so direct and
+transitive NuGet project references use the same project instances.
 Changing only the final app directory does not isolate component builds.
 The selected roots also supply analyzer files and the Framework/Utilities
 compile-time contracts shipped under `toolset/ref/`; no manual DLL overlays
 are needed.
+Bootstrap builds generate the hosted tools' resource accessors with the same
+Arcade implementation compiled against the build-time SDK. That bootstrap
+task is not shipped with the app; graphs use the packaged Arcade hosted tool.
 
 To build the app and pack its runtime task integrations together, use a unique
 package version:
@@ -129,6 +163,18 @@ members. Launcher read enforcement was enabled. Both the immediate repeat and
 a fresh-process graph regeneration reported no Ninja work; regenerated graph
 and product bytes were unchanged. This is not a full native-runtime build,
 a new syscall audit or a performance comparison.
+
+The Release/net10.0 Roslyn `src/Compilers/CSharp/csc/AnyCpu/csc.csproj`
+also builds from a hardened graph with localization enabled. Use the
+source-built XLIFF package and its feed for both Restore and Build, and bind
+the same `RepoRoot`, `ArtifactsDir`, `ArcadeSdkDir`, `DotNetTool`,
+`MSBuildGraphRepositoryRoot`, and `MSBuildGraphSdkBindingsDirectory` in both.
+The checked profile uses path-based resource naming
+(`EmbeddedResourceUseDependentUponConvention=false`), `DebugType=portable`,
+`UseAppHost=false`, and `UseSharedCompilation=false`. Ninja and monitored
+BuildXL produce identical compiler DLLs and portable PDBs, and both compilers
+run on the external runtime. This verifies the compiler component, not a
+self-hosted genbuild distribution.
 
 For performance measurements, use Release for both the toolchain and the target
 projects, with matching `-p:Configuration=Release` in Restore and Build. Prepare
@@ -1003,9 +1049,10 @@ Runtime library trimming compiles directly to `PreTrim/` and links to separate
 final paths, without moving or rewriting compiler outputs. Runtime task
 declared-I/O adaptations, explicit version inputs, and broader
 compiler/tool profiles remain necessary.
-The trial uses ordinary
-Restore (`RestoreUseStaticGraphEvaluation=false`): the static Restore launcher
-still assumes an installed SDK layout. With the VMR root explicitly supplied to
+Graph acquisition uses target-based Restore even if
+`RestoreUseStaticGraphEvaluation=true` is requested, because the static Restore
+launcher does not publish the graph facts. Ordinary Restore is unchanged.
+With the VMR root explicitly supplied to
 both invocations, a fresh hardened graph passes Common's directory-props lookup
 and passes `eng/OSArch.props`' existing process-architecture query using the
 predefined context. It now replays the `Microsoft.DotNet.Arcade.Sdk` binding and

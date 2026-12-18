@@ -18,14 +18,22 @@ Copyright (c) .NET Foundation. All rights reserved.
   <UsingTask TaskName="CheckForDuplicateItemMetadata" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
   <UsingTask TaskName="ResolvePreparedConflicts" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
 
-  <Target Name="_HandlePreparedReferenceConflicts"
-          AfterTargets="ResolveAssemblyReferences"
+  <Target Name="_SelectPreparedFrameworkConflictInputs"
+          DependsOnTargets="ResolveTargetingPackAssets"
           Condition="'$(MSBuildHardenedGraph)' == 'true'">
     <ItemGroup>
       <_PreparedFrameworkReferenceSelection Include="@(_FrameworkReferenceManifestFrameworkReference)"
                                            Condition="'$(_RawFrameworkPackFactsVersion)' == ''" />
       <_PreparedFrameworkReferenceSelection Include="@(ResolvedFrameworkReference)"
                                            Condition="'$(_RawFrameworkPackFactsVersion)' != ''" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_HandlePreparedReferenceConflicts"
+          AfterTargets="ResolveAssemblyReferences"
+          DependsOnTargets="_SelectPreparedFrameworkConflictInputs"
+          Condition="'$(MSBuildHardenedGraph)' == 'true'">
+    <ItemGroup>
       <_PreparedRuntimeConflictItem Include="@(RuntimeCopyLocalItems);@(NativeCopyLocalItems);@(ResourceCopyLocalItems);@(RuntimeTargetsCopyLocalItems)"
                                    Exclude="@(ReferenceCopyLocalPaths)" />
     </ItemGroup>
@@ -121,16 +129,33 @@ Copyright (c) .NET Foundation. All rights reserved.
     When none of these things are true, then we can rely on the conflict resolution from build.
   -->
   <Target Name="_HandlePackageFileConflictsForPublish"
+          DependsOnTargets="_SelectPreparedFrameworkConflictInputs"
           AfterTargets="_ResolveCopyLocalAssetsForPublish;
                         _FilterSatelliteResourcesForPublish">
 
-    <ResolvePackageFileConflicts ReferenceCopyLocalPaths="@(_ResolvedCopyLocalPublishAssets)"
+    <ResolvePackageFileConflicts Condition="'$(MSBuildHardenedGraph)' != 'true'"
+                                 ReferenceCopyLocalPaths="@(_ResolvedCopyLocalPublishAssets)"
                                  PlatformManifests="@(PackageConflictPlatformManifests)"
                                  TargetFrameworkDirectories="$(TargetFrameworkDirectory)"
                                  PreferredPackages="$(PackageConflictPreferredPackages)">
       <Output TaskParameter="ReferenceCopyLocalPathsWithoutConflicts" ItemName="_ResolvedCopyLocalPublishAssetsWithoutConflicts" />
       <Output TaskParameter="Conflicts" ItemName="_PublishConflictPackageFiles" />
     </ResolvePackageFileConflicts>
+
+    <ResolvePreparedConflicts Condition="'$(MSBuildHardenedGraph)' == 'true' and '@(_ResolvedCopyLocalPublishAssets)' != ''"
+                              FrameworkFactsVersion="$(_FrameworkReferenceConflictFactsVersion)"
+                              PackageFactsVersion="$(_NuGetConflictFactsVersion)"
+                              ProjectDirectory="$(MSBuildProjectDirectory)"
+                              FileFacts="@(_NuGetConflictFile)"
+                              PlatformItems="@(_PreparedPlatformConflictItem)"
+                              FrameworkReferences="@(FrameworkReference)"
+                              PreparedFrameworkReferences="@(_PreparedFrameworkReferenceSelection)"
+                              ReferenceCopyLocalPaths="@(_ResolvedCopyLocalPublishAssets)"
+                              PreferredPackages="$(PackageConflictPreferredPackages)"
+                              DeclaredInputs="" DeclaredOutputs="">
+      <Output TaskParameter="ReferenceCopyLocalPathsWithoutConflicts" ItemName="_ResolvedCopyLocalPublishAssetsWithoutConflicts" />
+      <Output TaskParameter="Conflicts" ItemName="_PublishConflictPackageFiles" />
+    </ResolvePreparedConflicts>
 
     <ItemGroup>
       <_ResolvedCopyLocalPublishAssets Remove="@(_ResolvedCopyLocalPublishAssets)" />
@@ -149,14 +174,16 @@ Copyright (c) .NET Foundation. All rights reserved.
 
     <CheckForDuplicateItemMetadata
       Items="@(ResolvedFileToPublish->Distinct())"
-      MetadataName="RelativePath">
+      MetadataName="RelativePath"
+      DeclaredInputs="" DeclaredOutputs="">
       <Output TaskParameter="DuplicatesExist" PropertyName="_ResolvedFileToPublishContainsDuplicates" />
       <Output TaskParameter="DuplicateItems" ItemName="_ResolvedFileToPublishDuplicatedItems" />
     </CheckForDuplicateItemMetadata>
 
     <NETSdkError Condition="'$(_ResolvedFileToPublishContainsDuplicates)' == 'true'"
                  ResourceName="DuplicatePublishOutputFiles"
-                 FormatArguments="@(_ResolvedFileToPublishDuplicatedItems, ', ')" />
+                 FormatArguments="@(_ResolvedFileToPublishDuplicatedItems, ', ')"
+                 DeclaredInputs="" DeclaredOutputs="" />
 
   </Target>
 

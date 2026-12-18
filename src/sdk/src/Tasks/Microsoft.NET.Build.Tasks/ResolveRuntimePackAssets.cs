@@ -30,7 +30,11 @@ namespace Microsoft.NET.Build.Tasks
         [Output]
         public ITaskItem[] RuntimePackAssets { get; set; }
 
-        protected override void ExecuteCore()
+        protected override void ExecuteCore() => ResolveAssets(null);
+
+        internal void ExecutePrepared(FrameworkPackResources resources) => ResolveAssets(resources);
+
+        private void ResolveAssets(FrameworkPackResources preparedResources)
         {
             var runtimePackAssets = new List<ITaskItem>();
 
@@ -120,7 +124,8 @@ namespace Microsoft.NET.Build.Tasks
                     ? default
                     : TaskEnvironment.GetAbsolutePath(runtimePackRoot);
 
-                if (absoluteRuntimePackRoot == default || !Directory.Exists(absoluteRuntimePackRoot))
+                if (absoluteRuntimePackRoot == default ||
+                    !(preparedResources?.Exists(absoluteRuntimePackRoot.Value) ?? Directory.Exists(absoluteRuntimePackRoot)))
                 {
                     if (!DesignTimeBuild)
                     {
@@ -151,30 +156,39 @@ namespace Microsoft.NET.Build.Tasks
                 string runtimeListPath = Path.Combine(runtimePackRoot, "data", "RuntimeList.xml");
                 AbsolutePath absoluteRuntimeListPath = new(Path.Combine("data", "RuntimeList.xml"), absoluteRuntimePackRoot);
 
-                if (File.Exists(absoluteRuntimeListPath))
-                {
-                    var runtimePackAlwaysCopyLocal = runtimePack.HasMetadataValue(MetadataKeys.RuntimePackAlwaysCopyLocal, "true");
-
-                    AddRuntimePackAssetsFromManifest(runtimePackAssets, absoluteRuntimePackRoot, absoluteRuntimeListPath, runtimePack, runtimePackAlwaysCopyLocal, profiles);
-                }
-                else
+                if (!(preparedResources?.Exists(absoluteRuntimeListPath.Value) ?? File.Exists(absoluteRuntimeListPath)))
                 {
                     throw new BuildErrorException(string.Format(Strings.RuntimeListNotFound, runtimeListPath));
                 }
+
+                XElement header;
+                IEnumerable<XElement> files;
+                if (preparedResources is null)
+                {
+                    header = XElement.Load(absoluteRuntimeListPath);
+                    files = header.Elements("File");
+                }
+                else
+                {
+                    (header, files) = preparedResources.RuntimeList(absoluteRuntimePackRoot.Value);
+                }
+                AddRuntimePackAssets(runtimePackAssets, absoluteRuntimePackRoot, absoluteRuntimeListPath,
+                    runtimePack, profiles, header, files);
             }
 
             RuntimePackAssets = runtimePackAssets.ToArray();
         }
 
-        private void AddRuntimePackAssetsFromManifest(List<ITaskItem> runtimePackAssets, AbsolutePath absoluteRuntimePackRoot,
-            AbsolutePath absoluteRuntimeListPath, ITaskItem runtimePack, bool runtimePackAlwaysCopyLocal, HashSet<string> profiles)
+        private void AddRuntimePackAssets(List<ITaskItem> runtimePackAssets, AbsolutePath absoluteRuntimePackRoot,
+            AbsolutePath absoluteRuntimeListPath, ITaskItem runtimePack, HashSet<string> profiles,
+            XElement header, IEnumerable<XElement> files)
         {
             var assetSubPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool runtimePackAlwaysCopyLocal = runtimePack.HasMetadataValue(MetadataKeys.RuntimePackAlwaysCopyLocal, "true");
 
-            XDocument frameworkListDoc = XDocument.Load(absoluteRuntimeListPath);
             // profile feature is only supported in net9.0 and later. We would ignore it for previous versions.
             bool profileSupported = false;
-            string targetFrameworkVersion = frameworkListDoc.Root.Attribute("TargetFrameworkVersion")?.Value;
+            string targetFrameworkVersion = header.Attribute("TargetFrameworkVersion")?.Value;
             if (!string.IsNullOrEmpty(targetFrameworkVersion))
             {
                 string[] parts = targetFrameworkVersion.Split('.');
@@ -183,13 +197,13 @@ namespace Microsoft.NET.Build.Tasks
                     // The Windows SDK projections use profiles and need to be supported on .NET 8 as well.
                     // No other packages are supported using profiles below .NET 9, so we can special case.
                     if (versionNumber >= 9 ||
-                        (versionNumber >= 8 && frameworkListDoc.Root.Attribute("FrameworkName")?.Value == "Microsoft.Windows.SDK.NET.Ref"))
+                        (versionNumber >= 8 && header.Attribute("FrameworkName")?.Value == "Microsoft.Windows.SDK.NET.Ref"))
                     {
                         profileSupported = true;
                     }
                 }
             }
-            foreach (var fileElement in frameworkListDoc.Root.Elements("File"))
+            foreach (var fileElement in files)
             {
                 if (profileSupported && profiles.Count != 0)
                 {

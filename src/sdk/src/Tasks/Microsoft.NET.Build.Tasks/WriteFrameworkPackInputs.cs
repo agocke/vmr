@@ -199,7 +199,7 @@ public sealed class WriteFrameworkPackInputs : TaskBase, IMultiThreadableTask
     private XElement ReadPack(string root, string archive, string[] supplied)
     {
         XElement pack = new("Pack");
-        foreach (string name in new[] { "FrameworkList.xml", "PlatformManifest.txt", "PackageOverrides.txt" })
+        foreach (string name in new[] { "FrameworkList.xml", "RuntimeList.xml", "PlatformManifest.txt", "PackageOverrides.txt" })
         {
             string relative = "data/" + name;
             string path = Path.Combine(root, "data", name);
@@ -214,6 +214,11 @@ public sealed class WriteFrameworkPackInputs : TaskBase, IMultiThreadableTask
                         XElement list = XElement.Load(path);
                         pack.Add(new XElement("FrameworkList", list.Attributes()));
                         pack.Add(list.Elements("File").Select(file => new XElement("FrameworkFile", file.Attributes())));
+                        break;
+                    case "RuntimeList.xml":
+                        XElement runtimeList = XElement.Load(path);
+                        pack.Add(new XElement("RuntimeList", runtimeList.Attributes()));
+                        pack.Add(runtimeList.Elements("File").Select(file => new XElement("RuntimeFile", file.Attributes())));
                         break;
                     case "PlatformManifest.txt":
                         using (StreamReader reader = File.OpenText(path))

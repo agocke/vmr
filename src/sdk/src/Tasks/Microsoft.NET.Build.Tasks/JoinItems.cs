@@ -9,6 +9,7 @@ using Microsoft.Build.Utilities;
 namespace Microsoft.NET.Build.Tasks
 {
     [MSBuildMultiThreadableTask]
+    [MSBuildDeclaredIOTask]
     public class JoinItems : TaskBase
     {
         [Required]
@@ -17,6 +18,8 @@ namespace Microsoft.NET.Build.Tasks
         [Required]
         public ITaskItem[] Right { get; set; }
 
+        public ITaskItem[] DeclaredInputs { get; set; }
+        public ITaskItem[] DeclaredOutputs { get; set; }
 
         //  LeftKey and RightKey: The metadata to join on.  If not set, then use the ItemSpec
         public string LeftKey { get; set; }

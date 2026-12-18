@@ -15,9 +15,10 @@
       .NET Compiler Platform ("Roslyn") support for C#, Microsoft.CodeAnalysis.CSharp.dll.
     </PackageDescription>
 
-    <!-- Enable output of generated files back into our Generated directory -->
+    <!-- Ordinary builds emit generator output beside the checked-in generated files.
+         Hardened builds use the default intermediate output tree instead. -->
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
-    <CompilerGeneratedFilesOutputPath>$(MSBuildThisFileDirectory)\Generated</CompilerGeneratedFilesOutputPath>
+    <CompilerGeneratedFilesOutputPath Condition="'$(MSBuildHardenedGraph)' != 'true'">$(MSBuildThisFileDirectory)\Generated</CompilerGeneratedFilesOutputPath>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Core\Portable\Microsoft.CodeAnalysis.csproj" />
@@ -46,7 +47,8 @@
     <!-- Don't include the output from a previous source generator execution into future runs; the */** trick here ensures that there's
          at least one subdirectory, which is our key that it's coming from a source generator as opposed to something that is coming from
          some other tool. -->
-    <Compile Remove="$(CompilerGeneratedFilesOutputPath)/*/**/*.cs" />
+    <Compile Remove="$(CompilerGeneratedFilesOutputPath)/*/**/*.cs" Condition="'$(CompilerGeneratedFilesOutputPath)' != ''" />
+    <Compile Remove="Generated/*/**/*.cs" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Update="CSharpResources.resx" GenerateSource="true" />
