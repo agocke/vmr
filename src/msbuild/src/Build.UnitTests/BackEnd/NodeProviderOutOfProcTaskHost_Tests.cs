@@ -1,7 +1,9 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System.IO;
 using Microsoft.Build.BackEnd;
+using Microsoft.Build.Exceptions;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Internal;
 using Microsoft.Build.Shared;
@@ -30,6 +32,62 @@ namespace Microsoft.Build.UnitTests.BackEnd
         public NodeProviderOutOfProcTaskHost_Tests(ITestOutputHelper output)
         {
             _output = output;
+        }
+
+        [Theory]
+        [InlineData("10.0.100")]
+        [InlineData("11.0.100-preview.1")]
+        public void GetMSBuildLocationForNETRuntime_AcceptsSupportedSdkVersionPath(string sdkDirectoryName)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string sdkDirectory = Path.Combine(env.CreateFolder().Path, sdkDirectoryName);
+            Directory.CreateDirectory(sdkDirectory);
+            TaskHostParameters parameters = new(
+                runtime: XMakeAttributes.MSBuildRuntimeValues.net,
+                dotnetHostPath: "dotnet",
+                msBuildAssemblyPath: sdkDirectory);
+
+            var location = NodeProviderOutOfProcTaskHost.GetMSBuildLocationForNETRuntime(
+                HandshakeOptions.TaskHost | HandshakeOptions.NET,
+                parameters);
+
+            location.RuntimeHostPath.ShouldBe("dotnet");
+            location.MSBuildPath.ShouldBe(sdkDirectory);
+        }
+
+        [Fact]
+        public void GetMSBuildLocationForNETRuntime_AcceptsCurrentToolsDirectory()
+        {
+            string toolsDirectory = BuildEnvironmentHelper.Instance.CurrentMSBuildToolsDirectory;
+            TaskHostParameters parameters = new(
+                runtime: XMakeAttributes.MSBuildRuntimeValues.net,
+                dotnetHostPath: "dotnet",
+                msBuildAssemblyPath: toolsDirectory);
+
+            var location = NodeProviderOutOfProcTaskHost.GetMSBuildLocationForNETRuntime(
+                HandshakeOptions.TaskHost | HandshakeOptions.NET,
+                parameters);
+
+            location.MSBuildPath.ShouldBe(toolsDirectory);
+        }
+
+        [Theory]
+        [InlineData("9.0.100")]
+        [InlineData("standalone-toolset")]
+        public void GetMSBuildLocationForNETRuntime_RejectsPathsWithoutSupportedSdkMajorVersion(string directoryName)
+        {
+            using TestEnvironment env = TestEnvironment.Create(_output);
+            string directory = Path.Combine(env.CreateFolder().Path, directoryName);
+            Directory.CreateDirectory(directory);
+            TaskHostParameters parameters = new(
+                runtime: XMakeAttributes.MSBuildRuntimeValues.net,
+                dotnetHostPath: "dotnet",
+                msBuildAssemblyPath: directory);
+
+            Assert.Throws<InvalidProjectFileException>(() =>
+                NodeProviderOutOfProcTaskHost.GetMSBuildLocationForNETRuntime(
+                    HandshakeOptions.TaskHost | HandshakeOptions.NET,
+                    parameters));
         }
 
         [Fact]

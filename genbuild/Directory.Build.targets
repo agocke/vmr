@@ -1,1 +1,13 @@
-<Project />
+<Project>
+  <PropertyGroup>
+    <GenBuildArcadeArtifactsDirectory Condition="'$(GenBuildArcadeArtifactsDirectory)' == ''">$(MSBuildThisFileDirectory)arcade/</GenBuildArcadeArtifactsDirectory>
+    <ArcadeSdkBuildTasksAssembly Condition="'$(ArcadeSdkBuildTasksAssembly)' == ''">$(GenBuildArcadeArtifactsDirectory)sdk/bin/$(Configuration)/net11.0/Microsoft.DotNet.Arcade.Sdk.dll</ArcadeSdkBuildTasksAssembly>
+  </PropertyGroup>
+
+  <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.GenerateResxSource"
+             AssemblyFile="$(ArcadeSdkBuildTasksAssembly)"
+             Runtime="NET" Architecture="*"
+             Condition="'$(MSBuildHardenedGraph)' != 'true' or '$(MSBuildEmitActionGraph)' == '' or '$(MSBuildActionToolHost)' == ''" />
+
+  <Import Project="$(MSBuildThisFileDirectory)../src/arcade/src/Microsoft.DotNet.Arcade.Sdk/tools/GenerateResxSource.targets" />
+</Project>

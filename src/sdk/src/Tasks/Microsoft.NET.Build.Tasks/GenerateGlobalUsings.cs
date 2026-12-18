@@ -7,11 +7,16 @@ using Microsoft.Build.Framework;
 
 namespace Microsoft.NET.Build.Tasks
 {
+    [MSBuildDeclaredIOTask]
     [MSBuildMultiThreadableTask]
     public sealed class GenerateGlobalUsings : TaskBase
     {
         [Required]
         public ITaskItem[] Usings { get; set; }
+
+        public ITaskItem[] DeclaredInputs { get; set; } = [];
+
+        public ITaskItem[] DeclaredOutputs { get; set; } = [];
 
         [Output]
         public string[] Lines { get; set; }

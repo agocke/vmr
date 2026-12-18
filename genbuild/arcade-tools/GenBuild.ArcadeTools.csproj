@@ -18,8 +18,8 @@
   <ItemGroup>
     <ProjectReference Include="../tool-host/GenBuild.ToolHost.csproj" Private="false" />
     <!-- Bound at run time to the declared Roslyn inputs named by RoslynAssembliesPath. -->
-    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(_Compiler)Microsoft.CodeAnalysis.dll" Private="false" />
-    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(_Compiler)Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
+    <Reference Include="$(_Compiler)Microsoft.CodeAnalysis.dll" Private="false" />
+    <Reference Include="$(_Compiler)Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
 
     <Compile Include="$(_ArcadeSdk)ReplaceTextFile.cs;$(_ArcadeSdk)RegexReplaceFile.cs;$(_ArcadeSdk)GenerateResxSource.cs" />
     <Compile Include="$(_Templating)GenerateFileFromTemplate.cs;$(_Templating)MSBuildListSplitter.cs" />

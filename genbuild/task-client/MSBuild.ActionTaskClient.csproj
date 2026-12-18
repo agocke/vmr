@@ -11,7 +11,8 @@
   <ItemGroup>
     <Compile Include="../../src/msbuild/src/MSBuild.ActionTaskHost/TaskClient.cs" Link="TaskClient.cs" />
   </ItemGroup>
-  <Target Name="InstallTaskClient" AfterTargets="Publish" Condition="'$(GenBuildToolsetDirectory)' != ''">
+  <Target Name="InstallTaskClient" AfterTargets="Publish"
+          Condition="'$(GenBuildToolsetDirectory)' != '' and '$(MSBuildHardenedGraph)' != 'true'">
     <Copy SourceFiles="$(PublishDir)$(AssemblyName)" DestinationFolder="$(GenBuildToolsetDirectory)action-host/" SkipUnchangedFiles="true" />
   </Target>
 </Project>

@@ -795,7 +795,12 @@ namespace Microsoft.Build.BackEnd
         {
             if (taskHostParameters.MSBuildAssemblyPath != null)
             {
-                ValidateNetHostSdkVersion(taskHostParameters.MSBuildAssemblyPath);
+                if (!FileUtilities.PathsEqual(
+                        taskHostParameters.MSBuildAssemblyPath,
+                        BuildEnvironmentHelper.Instance.CurrentMSBuildToolsDirectory))
+                {
+                    ValidateNetHostSdkVersion(taskHostParameters.MSBuildAssemblyPath);
+                }
 
                 return taskHostParameters.MSBuildAssemblyPath;
             }

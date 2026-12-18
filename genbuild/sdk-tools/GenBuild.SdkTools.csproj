@@ -16,12 +16,13 @@
     <Compile Include="$(_SdkTasks)GetAssemblyAttributes.cs;$(_SdkTasks)../Common/FileUtilities.cs;$(_SdkTasks)../Common/FileUtilities.MetadataReader.cs" />
     <!-- GenerateSatelliteAssemblySource writes attributes as the toolset's WriteCodeFragment does. -->
     <Compile Include="$(MSBuildThisFileDirectory)../../src/msbuild/src/Tasks/CodeFragmentGenerator.cs" Link="CodeFragmentGenerator.cs" />
-    <Reference Include="System.CodeDom" HintPath="$(GenBuildMSBuildArtifactsDirectory)bin/MSBuild/$(Configuration)/net11.0/System.CodeDom.dll" Private="false" />
+    <Reference Include="$(GenBuildMSBuildArtifactsDirectory)bin/MSBuild/$(Configuration)/net11.0/System.CodeDom.dll" Private="false" />
     <EmbeddedResource Include="$(_SdkTasks)../Common/Resources/Strings.resx" Link="Strings.resx"
-                      ManifestResourceName="Microsoft.NET.Build.Tasks.Strings" StronglyTypedLanguage="C#"
-                      StronglyTypedNamespace="Microsoft.NET.Build.Tasks" StronglyTypedClassName="Strings" />
+                      ManifestResourceName="Microsoft.NET.Build.Tasks.Strings"
+                      GenerateSource="true" />
   </ItemGroup>
-  <Target Name="StageSdkTools" AfterTargets="Build">
+  <Target Name="StageSdkTools" AfterTargets="Build"
+          Condition="'$(GenBuildToolsetDirectory)' != '' and '$(MSBuildHardenedGraph)' != 'true'">
     <Copy SourceFiles="$(TargetPath);GenBuild.SdkTools.props" DestinationFolder="$(GenBuildToolsetDirectory)" SkipUnchangedFiles="true" />
   </Target>
 </Project>
