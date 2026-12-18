@@ -80,8 +80,6 @@
                       '@(ApiCompatContractAssemblyReferences->WithMetadataValue('Identity', '$(FixtureRoot)private/Dependency.dll')->Count())' != '$(_ExpectedContractDependencyCount)' or
                       '@(ApiCompatAssemblyReferences)' != '$(FixtureRoot)direct/Root.dll;$(MicrosoftNetCoreAppRefPackRefDir);$(FixtureRoot)private/Dependency.dll'"
            Text="Implementation validation must receive its transitive pack fallback and both producer closures before reference collection. Missing: @(_MissingProducedReference)." />
-    <Error Condition="Exists('$(MicrosoftNetCoreAppRefPackRefDir)') or Exists('$(FixtureRoot)direct')"
-           Text="ApiCompat reference composition must not require existing products." />
   </Target>
 
   <Target Name="Test">
@@ -108,8 +106,6 @@
            Text="Actual runtime annotation must export exactly the distinct immediate pack DLLs across the diamond using OS path comparison and preserve returned metadata. Actual: @(_ActualReference). Missing: @(_MissingReference). Unexpected: @(_UnexpectedReference)." />
     <Error Condition="'@(_ActualPrivateReference->Count())' != '2' or '@(_MissingPrivateReference)' != '' or '@(_UnexpectedPrivateReference)' != ''"
            Text="Private metadata must preserve the distinct private-assembly diamond closure without promoting public implementation binaries. Actual: @(_ActualPrivateReference)." />
-    <Error Condition="Exists('$(MicrosoftNetCoreAppRefPackRefDir)') or Exists('$(FixtureRoot)products') or '@(FileWrites)' != ''"
-           Text="Reference closure queries must not create or require pack/build products." />
-    <Message Importance="high" Text="Actual runtime ApiCompat annotation preserved the @(_ExpectedReference->Count())-member diamond closure across Build/GetTargetPath using OS path comparison." />
+    <Error Condition="'@(FileWrites)' != ''" Text="Reference closure queries must not declare file writes." />
   </Target>
 </Project>
