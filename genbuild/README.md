@@ -65,7 +65,10 @@ package targets still run a separate `dotnet msbuild` per package.
 Components report the files they place in their output directories through
 [`Payload.targets`](Payload.targets)' `GetGenBuildPayload` target, derived from the
 same items Common and the SDK copy; assembly stages those files rather than
-enumerating component output directories.
+enumerating component output directories. Package content such as `build/`
+targets comes from `GetGenBuildPackageFiles`, which returns the `None` items each
+project packs with a `PackagePath`, so the project that owns the files declares
+them and assembly does not glob other projects' source directories.
 The compiler tasks reference source-built MSBuild Framework and Utilities for
 the task environment. The component pipeline builds
 their `netstandard2.0` compile-time contracts first and ships the modern

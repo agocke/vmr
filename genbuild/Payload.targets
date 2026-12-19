@@ -32,4 +32,26 @@
       <_GenBuildPayload GenBuildProject="$(MSBuildProjectName)" />
     </ItemGroup>
   </Target>
+
+  <!--
+    GetGenBuildPackageFiles returns the source files the project packs (None items with PackagePath), so the caller
+    can lay out package content the project owns without globbing the project's directories. PackageFile is the
+    file's path in the package; PackageFolder is its top-level package folder, if any.
+  -->
+  <Target Name="GetGenBuildPackageFiles" Returns="@(_GenBuildPackageFile)">
+    <ItemGroup>
+      <_GenBuildPackageSource Include="@(None)"
+                              Condition="'%(None.PackagePath)' != '' and '%(None.Pack)' != 'false' and ($([System.String]::Copy('%(None.PackagePath)').EndsWith('/')) or $([System.String]::Copy('%(None.PackagePath)').EndsWith('\')))"
+                              PackageFile="%(None.PackagePath)%(None.RecursiveDir)%(None.Filename)%(None.Extension)" />
+      <_GenBuildPackageSource Include="@(None)"
+                              Condition="'%(None.PackagePath)' != '' and '%(None.Pack)' != 'false' and !$([System.String]::Copy('%(None.PackagePath)').EndsWith('/')) and !$([System.String]::Copy('%(None.PackagePath)').EndsWith('\'))"
+                              PackageFile="%(None.PackagePath)" />
+      <_GenBuildPackageFile Include="@(_GenBuildPackageSource->'%(FullPath)')"
+                            PackageFile="$([System.String]::Copy('%(_GenBuildPackageSource.PackageFile)').Replace('\', '/'))"
+                            GenBuildProject="$(MSBuildProjectName)" />
+      <_GenBuildPackageFile Condition="$([System.String]::Copy('%(_GenBuildPackageFile.PackageFile)').Contains('/'))">
+        <PackageFolder>$([System.String]::Copy('%(_GenBuildPackageFile.PackageFile)').Substring(0, $([System.String]::Copy('%(_GenBuildPackageFile.PackageFile)').IndexOf('/'))))</PackageFolder>
+      </_GenBuildPackageFile>
+    </ItemGroup>
+  </Target>
 </Project>

@@ -39,18 +39,19 @@
     <_MSBuildOutput>$(GenBuildMSBuildArtifactsDirectory)bin/MSBuild/$(Configuration)/net11.0/</_MSBuildOutput>
     <_RoslynOutput>$(GenBuildRoslynArtifactsDirectory)bin/</_RoslynOutput>
     <_Sdk>$(GenBuildToolsetDirectory)Sdks/Microsoft.NET.Sdk/</_Sdk>
-    <_SdkSources>$(GenBuildRoot)src/sdk/src/Tasks/Microsoft.NET.Build.Tasks/</_SdkSources>
     <_NetAnalyzers>$(GenBuildSdkArtifactsDirectory)bin/Microsoft.CodeAnalysis.NetAnalyzers.Package/</_NetAnalyzers>
   </PropertyGroup>
 
   <ItemGroup>
     <Component Include="$(GenBuildRoot)src/msbuild/src/Utilities/Microsoft.Build.Utilities.csproj" Tfm="netstandard2.0" ArtifactsDirectory="$(GenBuildMSBuildArtifactsDirectory)" />
     <Component Include="$(GenBuildRoot)src/msbuild/src/MSBuild/MSBuild.csproj;$(GenBuildRoot)src/msbuild/src/MSBuild.ActionTaskHost/MSBuild.ActionTaskHost.csproj" Tfm="net11.0" ArtifactsDirectory="$(GenBuildMSBuildArtifactsDirectory)" Staged="true" />
-    <Component Include="$(GenBuildRoot)src/sdk/src/Tasks/Microsoft.NET.Build.Tasks/Microsoft.NET.Build.Tasks.csproj" Tfm="net11.0" ArtifactsDirectory="$(GenBuildSdkArtifactsDirectory)" Staged="true" />
-    <Component Include="$(MSBuildThisFileDirectory)arcade/TargetFramework.csproj" Tfm="net11.0" Staged="true" />
-    <Component Include="$(MSBuildThisFileDirectory)arcade/sdk/ArcadeSdk.csproj" Tfm="net11.0" Staged="true" />
-    <Component Include="$(MSBuildThisFileDirectory)arcade/xliff/XliffTasks.csproj" Tfm="net11.0" Staged="true" />
-    <Component Include="$(MSBuildThisFileDirectory)arcade/templating/Templating.csproj" Tfm="net11.0" Staged="true" />
+    <Component Include="$(GenBuildRoot)src/sdk/src/Tasks/Microsoft.NET.Build.Tasks/Microsoft.NET.Build.Tasks.csproj" Tfm="net11.0" ArtifactsDirectory="$(GenBuildSdkArtifactsDirectory)" Staged="true" Packaged="true" />
+    <!-- Microsoft.NET.Build.Tasks builds ApiCompat as a project reference; this requests the same configuration. -->
+    <Component Include="$(GenBuildRoot)src/sdk/src/Compatibility/ApiCompat/Microsoft.DotNet.ApiCompat.Task/Microsoft.DotNet.ApiCompat.Task.csproj" ArtifactsDirectory="$(GenBuildSdkArtifactsDirectory)" Packaged="true" />
+    <Component Include="$(MSBuildThisFileDirectory)arcade/TargetFramework.csproj" Tfm="net11.0" Staged="true" Packaged="true" />
+    <Component Include="$(MSBuildThisFileDirectory)arcade/sdk/ArcadeSdk.csproj" Tfm="net11.0" Staged="true" Packaged="true" />
+    <Component Include="$(MSBuildThisFileDirectory)arcade/xliff/XliffTasks.csproj" Tfm="net11.0" Staged="true" Packaged="true" />
+    <Component Include="$(MSBuildThisFileDirectory)arcade/templating/Templating.csproj" Tfm="net11.0" Staged="true" Packaged="true" />
     <Component Include="$(GenBuildRoot)src/roslyn/src/Compilers/Core/MSBuildTask/MSBuild/Microsoft.Build.Tasks.CodeAnalysis.csproj" Tfm="net10.0" ArtifactsDirectory="$(GenBuildRoslynArtifactsDirectory)" Staged="true" />
     <Component Include="$(GenBuildRoot)src/roslyn/src/CodeStyle/Tools/CodeStyleConfigFileGenerator.csproj;$(GenBuildRoot)src/roslyn/src/RoslynAnalyzers/Tools/GenerateDocumentationAndConfigFiles/GenerateDocumentationAndConfigFiles.csproj" Tfm="net10.0" ArtifactsDirectory="$(GenBuildRoslynArtifactsDirectory)" />
     <Component Include="$(GenBuildRoot)src/roslyn/src/Compilers/CSharp/csc/AnyCpu/csc.csproj" Tfm="net10.0" ArtifactsDirectory="$(GenBuildRoslynArtifactsDirectory)" Staged="true" />
@@ -58,14 +59,14 @@
     <Component Include="$(GenBuildRoot)src/roslyn/src/Compilers/Server/VBCSCompiler/AnyCpu/VBCSCompiler.csproj" Tfm="net10.0" ArtifactsDirectory="$(GenBuildRoslynArtifactsDirectory)" Staged="true" />
     <Component Include="$(GenBuildRoot)src/roslyn/src/CodeStyle/CSharp/CodeFixes/Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes.csproj;$(GenBuildRoot)src/roslyn/src/CodeStyle/VisualBasic/CodeFixes/Microsoft.CodeAnalysis.VisualBasic.CodeStyle.Fixes.vbproj;$(GenBuildRoot)src/roslyn/src/RoslynAnalyzers/Microsoft.CodeAnalysis.Analyzers/Core/Microsoft.CodeAnalysis.Analyzers.csproj;$(GenBuildRoot)src/roslyn/src/RoslynAnalyzers/Microsoft.CodeAnalysis.BannedApiAnalyzers/CSharp/Microsoft.CodeAnalysis.CSharp.BannedApiAnalyzers.csproj" Tfm="netstandard2.0" ArtifactsDirectory="$(GenBuildRoslynArtifactsDirectory)" />
     <Component Include="$(GenBuildRoot)src/sdk/src/Microsoft.CodeAnalysis.NetAnalyzers/src/Microsoft.CodeAnalysis.NetAnalyzers.Package.csproj" ArtifactsDirectory="$(GenBuildSdkArtifactsDirectory)" />
-    <Component Include="$(MSBuildThisFileDirectory)arcade/genfacades/GenFacades.csproj" Tfm="net11.0" Staged="true" />
+    <Component Include="$(MSBuildThisFileDirectory)arcade/genfacades/GenFacades.csproj" Tfm="net11.0" Staged="true" Packaged="true" />
     <SourceLink Include="Microsoft.Build.Tasks.Git" Source="Microsoft.Build.Tasks.Git" />
     <SourceLink Include="Microsoft.SourceLink.Common" Source="SourceLink.Common" />
     <SourceLink Include="Microsoft.SourceLink.AzureRepos.Git" Source="SourceLink.AzureRepos.Git" />
     <SourceLink Include="Microsoft.SourceLink.Bitbucket.Git" Source="SourceLink.Bitbucket.Git" />
     <SourceLink Include="Microsoft.SourceLink.GitHub" Source="SourceLink.GitHub" />
     <SourceLink Include="Microsoft.SourceLink.GitLab" Source="SourceLink.GitLab" />
-    <Component Include="@(SourceLink->'$(GenBuildRoot)src/sourcelink/src/%(Source)/%(Identity).csproj')" Tfm="net10.0" ArtifactsDirectory="$(GenBuildSourceLinkArtifactsDirectory)" Staged="true" />
+    <Component Include="@(SourceLink->'$(GenBuildRoot)src/sourcelink/src/%(Source)/%(Identity).csproj')" Tfm="net10.0" ArtifactsDirectory="$(GenBuildSourceLinkArtifactsDirectory)" Staged="true" Packaged="true" />
     <Component Update="@(Component)">
       <ArtifactsProperties Condition="'%(Component.ArtifactsDirectory)' != ''">ArtifactsDir=%(Component.ArtifactsDirectory)</ArtifactsProperties>
       <ArtifactsProperties Condition="'%(Component.ArtifactsDirectory)' == ''">GenBuildArcadeArtifactsDirectory=$(GenBuildArcadeArtifactsDirectory);GenBuildArcadeNuGetArtifactsDirectory=$(GenBuildArcadeNuGetArtifactsDirectory);ArtifactsDirectory=$(GenBuildArcadeNuGetArtifactsDirectory)</ArtifactsProperties>
@@ -152,17 +153,18 @@
              Properties="$(_ComponentRequestProperties);CreateBootstrap=false" RemoveProperties="$(_RootOnlyProperties);GenBuildAppArtifactsDirectory">
       <Output TaskParameter="TargetOutputs" ItemName="_ComponentPayload" />
     </MSBuild>
+    <!-- Package content (targets, props, SDK entry points) comes from the projects that pack it. -->
+    <MSBuild Projects="@(_ComponentBuild->WithMetadataValue('Packaged', 'true'))" Targets="GetGenBuildPackageFiles"
+             Properties="$(_ComponentRequestProperties);CreateBootstrap=false" RemoveProperties="$(_RootOnlyProperties);GenBuildAppArtifactsDirectory">
+      <Output TaskParameter="TargetOutputs" ItemName="_ComponentPackageFile" />
+    </MSBuild>
     <ItemGroup>
       <_Engine Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'MSBuild'))" />
       <_Engine Remove="@(_EngineExclusion)" MatchOnMetadata="RelativePath" />
       <_CommonEntry Include="@(_Engine->WithMetadataValue('RelativePath', 'Microsoft.Common.props'));@(_Engine->WithMetadataValue('RelativePath', 'Microsoft.Common.targets'));@(_Engine->WithMetadataValue('RelativePath', 'Microsoft.Common.CrossTargeting.targets'))" />
       <_Host Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'MSBuild.ActionTaskHost'))" />
-      <_SdkEntry Include="$(_SdkSources)sdk/**/*" />
-      <_SdkTarget Include="$(_SdkSources)targets/**/*;$(GenBuildRoot)src/sdk/src/Tasks/Common/targets/**/*" />
       <_SdkTask Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'Microsoft.NET.Build.Tasks'))" />
       <_SdkTaskDependency Include="@(_Engine->WithMetadataValue('RelativePath', 'Microsoft.Build.Tasks.Core.dll'));@(_Engine->WithMetadataValue('RelativePath', 'System.CodeDom.dll'))" />
-      <_ApiCompatBuild Include="$(GenBuildRoot)src/sdk/src/Compatibility/ApiCompat/Microsoft.DotNet.ApiCompat.Task/build/**/*" />
-      <_ApiCompatBuild Include="$(_SdkSources)targets/Microsoft.NET.ApiCompat.Common.targets;$(_SdkSources)targets/Microsoft.NET.ApiCompat.ValidatePackage.targets" />
       <_BootstrapData Include="$(GenBuildBootstrapSdk)Microsoft.NETCoreSdk.BundledVersions.props;$(GenBuildBootstrapSdk)RuntimeIdentifierGraph.json;$(GenBuildBootstrapSdk)PortableRuntimeIdentifierGraph.json" />
       <_PruneData Include="$(GenBuildBootstrapSdk)PrunePackageData/**/*" />
       <!-- Csc references the compiler host interfaces in Tasks.Core even when no IDE host object is used. -->
@@ -178,23 +180,28 @@
       <!-- The compilers start the server from their own directory; it shares their compiler assemblies. -->
       <_CompilerServerPayload Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'VBCSCompiler'))" />
       <_CompilerServer Include="@(_CompilerServerPayload->WithMetadataValue('RelativePath', 'VBCSCompiler.dll'));@(_CompilerServerPayload->WithMetadataValue('RelativePath', 'VBCSCompiler.deps.json'));@(_CompilerServerPayload->WithMetadataValue('RelativePath', 'VBCSCompiler.runtimeconfig.json'))" />
-      <_SourceLinkBuild Include="$(GenBuildRoot)src/sourcelink/src/%(SourceLink.Source)/build/**/*">
-        <Package>%(SourceLink.Identity)</Package>
-      </_SourceLinkBuild>
-      <_SourceLinkMultiTargetingBuild Include="$(GenBuildRoot)src/sourcelink/src/%(SourceLink.Source)/buildMultiTargeting/**/*">
-        <Package>%(SourceLink.Identity)</Package>
-      </_SourceLinkMultiTargetingBuild>
       <_NonSourceLinkPayload Include="@(_ComponentPayload)" />
       <_NonSourceLinkPayload Remove="@(_SourceLinkProject)" MatchOnMetadata="GenBuildProject" />
       <_SourceLinkTask Include="@(_ComponentPayload)" Exclude="@(_NonSourceLinkPayload)" />
+      <_SdkPackageFile Include="@(_ComponentPackageFile->WithMetadataValue('GenBuildProject', 'Microsoft.NET.Build.Tasks')->WithMetadataValue('PackageFolder', 'Sdk'))" />
+      <_SdkPackageFile Include="@(_ComponentPackageFile->WithMetadataValue('GenBuildProject', 'Microsoft.NET.Build.Tasks')->WithMetadataValue('PackageFolder', 'targets'))" />
+      <_ApiCompatPackageFile Include="@(_ComponentPackageFile->WithMetadataValue('GenBuildProject', 'Microsoft.DotNet.ApiCompat.Task')->WithMetadataValue('PackageFolder', 'build'))" />
+      <_ArcadePackageFile Include="@(_ComponentPackageFile->WithMetadataValue('GenBuildProject', 'TargetFramework')->WithMetadataValue('PackageFolder', 'build'))" />
+      <_ArcadePackageFile Include="@(_ComponentPackageFile->WithMetadataValue('GenBuildProject', 'TargetFramework')->WithMetadataValue('PackageFolder', 'buildMultiTargeting'))" />
+      <_ArcadeSdkPackageFile Include="@(_ComponentPackageFile->WithMetadataValue('GenBuildProject', 'ArcadeSdk')->WithMetadataValue('PackageFolder', 'sdk'))" />
+      <_ArcadeSdkPackageFile Include="@(_ComponentPackageFile->WithMetadataValue('GenBuildProject', 'ArcadeSdk')->WithMetadataValue('PackageFolder', 'tools'))" />
+      <_GenFacadesPackageFile Include="@(_ComponentPackageFile->WithMetadataValue('GenBuildProject', 'GenFacades')->WithMetadataValue('PackageFolder', 'build'))" />
+      <_TemplatingPackageFile Include="@(_ComponentPackageFile->WithMetadataValue('GenBuildProject', 'Templating')->WithMetadataValue('PackageFolder', 'build'))" />
+      <_XliffPackageFile Include="@(_ComponentPackageFile->WithMetadataValue('GenBuildProject', 'XliffTasks')->WithMetadataValue('PackageFolder', 'build'))" />
+      <_XliffPackageFile Include="@(_ComponentPackageFile->WithMetadataValue('GenBuildProject', 'XliffTasks')->WithMetadataValue('PackageFolder', 'buildCrossTargeting'))" />
+      <_NonSourceLinkPackageFile Include="@(_ComponentPackageFile)" />
+      <_NonSourceLinkPackageFile Remove="@(_SourceLinkProject)" MatchOnMetadata="GenBuildProject" />
+      <_SourceLinkPackageSource Include="@(_ComponentPackageFile)" Exclude="@(_NonSourceLinkPackageFile)" />
+      <_SourceLinkPackageFile Include="@(_SourceLinkPackageSource->WithMetadataValue('PackageFolder', 'build'));@(_SourceLinkPackageSource->WithMetadataValue('PackageFolder', 'buildMultiTargeting'))" />
       <_ArcadeTask Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'TargetFramework'))" />
-      <_ArcadeBuild Include="$(GenBuildRoot)src/arcade/src/Microsoft.DotNet.Build.Tasks.TargetFramework/src/build/**/*" />
-      <_ArcadeMultiTargetingBuild Include="$(GenBuildRoot)src/arcade/src/Microsoft.DotNet.Build.Tasks.TargetFramework/src/buildMultiTargeting/**/*" />
       <_ArcadeSdkTask Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'ArcadeSdk'))" />
       <_ArcadeSdkVersions Include="@(_ArcadeSdkTask->WithMetadataValue('RelativePath', 'DefaultVersions.Generated.props'))" />
       <_ArcadeSdkTask Remove="@(_ArcadeSdkVersions)" />
-      <_ArcadeSdkTools Include="$(GenBuildRoot)src/arcade/src/Microsoft.DotNet.Arcade.Sdk/tools/**/*" />
-      <_ArcadeSdkEntry Include="$(GenBuildRoot)src/arcade/src/Microsoft.DotNet.Arcade.Sdk/sdk/**/*" />
       <_NetAnalyzerAssembly Include="$(GenBuildSdkArtifactsDirectory)bin/Microsoft.CodeAnalysis.NetAnalyzers/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.NetAnalyzers.dll;$(GenBuildSdkArtifactsDirectory)bin/Microsoft.CodeAnalysis.CSharp.NetAnalyzers/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CSharp.NetAnalyzers.dll;$(GenBuildSdkArtifactsDirectory)bin/Microsoft.CodeAnalysis.VisualBasic.NetAnalyzers/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.VisualBasic.NetAnalyzers.dll" />
       <_CodeStyleCommon Include="$(_RoslynOutput)Microsoft.CodeAnalysis.CodeStyle/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CodeStyle.dll;$(_RoslynOutput)Microsoft.CodeAnalysis.CodeStyle.Fixes/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CodeStyle.Fixes.dll" />
       <_CSharpCodeStyle Include="$(_RoslynOutput)Microsoft.CodeAnalysis.CSharp.CodeStyle/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CSharp.CodeStyle.dll;$(_RoslynOutput)Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes.dll" />
@@ -202,11 +209,7 @@
       <_CompileTimeMSBuild Include="$(GenBuildMSBuildFrameworkAssembly);$(GenBuildMSBuildUtilitiesAssembly)" />
       <_XliffTask Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'XliffTasks'))" />
       <_GenFacadesTask Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'GenFacades'))" />
-      <_GenFacadesBuild Include="$(GenBuildRoot)src/arcade/src/Microsoft.DotNet.GenFacades/build/**/*" />
       <_TemplatingTask Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'Templating'))" />
-      <_TemplatingBuild Include="$(GenBuildRoot)src/arcade/src/Microsoft.DotNet.Build.Tasks.Templating/src/build/**/*" />
-      <_XliffBuild Include="$(GenBuildRoot)src/arcade/src/Microsoft.DotNet.XliffTasks/build/**/*" />
-      <_XliffCrossTargetingBuild Include="$(GenBuildRoot)src/arcade/src/Microsoft.DotNet.XliffTasks/buildCrossTargeting/**/*" />
     </ItemGroup>
     <ItemGroup>
       <_StagedFile Include="@(_Host)" Destination="$(GenBuildToolsetDirectory)action-host/%(_Host.RelativePath)" />
@@ -231,6 +234,14 @@
       <_StagedFile Include="@(_CSharpCodeStyle)" Destination="$(_Sdk)codestyle/cs/%(_CSharpCodeStyle.Filename)%(_CSharpCodeStyle.Extension)" />
       <_StagedFile Include="@(_CodeStyleCommon)" Destination="$(_Sdk)codestyle/vb/%(_CodeStyleCommon.Filename)%(_CodeStyleCommon.Extension)" />
       <_StagedFile Include="@(_VisualBasicCodeStyle)" Destination="$(_Sdk)codestyle/vb/%(_VisualBasicCodeStyle.Filename)%(_VisualBasicCodeStyle.Extension)" />
+      <_StagedFile Include="@(_SdkPackageFile)" Destination="$(_Sdk)%(_SdkPackageFile.PackageFile)" />
+      <_StagedFile Include="@(_ApiCompatPackageFile)" Destination="$(GenBuildToolsetDirectory)ApiCompat/%(_ApiCompatPackageFile.PackageFile)" />
+      <_StagedFile Include="@(_SourceLinkPackageFile)" Destination="$(GenBuildToolsetDirectory)Sdks/%(_SourceLinkPackageFile.GenBuildProject)/%(_SourceLinkPackageFile.PackageFile)" />
+      <_StagedFile Include="@(_ArcadePackageFile)" Destination="$(GenBuildToolsetDirectory)Arcade/TargetFramework/%(_ArcadePackageFile.PackageFile)" />
+      <_StagedFile Include="@(_ArcadeSdkPackageFile)" Destination="$(GenBuildToolsetDirectory)Arcade/Sdk/%(_ArcadeSdkPackageFile.PackageFile)" />
+      <_StagedFile Include="@(_GenFacadesPackageFile)" Destination="$(GenBuildToolsetDirectory)Arcade/GenFacades/%(_GenFacadesPackageFile.PackageFile)" />
+      <_StagedFile Include="@(_TemplatingPackageFile)" Destination="$(GenBuildToolsetDirectory)Arcade/Templating/%(_TemplatingPackageFile.PackageFile)" />
+      <_StagedFile Include="@(_XliffPackageFile)" Destination="$(GenBuildToolsetDirectory)Arcade/XliffTasks/%(_XliffPackageFile.PackageFile)" />
       <!-- MSBuild's output includes packaged compilers and compiler tasks; the source-built ones replace them. -->
       <_StagedEngineFile Include="@(_Engine)" Destination="$(GenBuildToolsetDirectory)%(_Engine.RelativePath)" />
       <_StagedEngineFile Remove="@(_StagedFile)" MatchOnMetadata="Destination" />
@@ -239,9 +250,6 @@
     <Copy Condition="'$(MSBuildHardenedGraph)' != 'true'" SourceFiles="@(_StagedFile)" DestinationFiles="@(_StagedFile->'%(Destination)')" SkipUnchangedFiles="true" />
     <CopyFiles Condition="'$(MSBuildHardenedGraph)' == 'true'" SourceFiles="@(_StagedFile)" DestinationFiles="@(_StagedFile->'%(Destination)')"
                DeclaredInputs="@(_StagedFile)" DeclaredOutputs="@(_StagedFile->'%(Destination)')" />
-    <Copy SourceFiles="@(_SdkEntry)" DestinationFiles="@(_SdkEntry->'$(_Sdk)Sdk/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_SdkTarget)" DestinationFiles="@(_SdkTarget->'$(_Sdk)targets/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_ApiCompatBuild)" DestinationFiles="@(_ApiCompatBuild->'$(GenBuildToolsetDirectory)ApiCompat/build/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_BootstrapData)" DestinationFiles="@(_BootstrapData->'$(GenBuildToolsetDirectory)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_PruneData)" DestinationFiles="@(_PruneData->'$(GenBuildToolsetDirectory)PrunePackageData/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <!-- Ordinary builds may reuse an output directory; hardened builds publish declared outputs only. -->
@@ -250,16 +258,6 @@
                          Exclude="@(_CSharpCompiler->'$(GenBuildToolsetDirectory)Roslyn/bincore/%(RelativePath)');@(_VisualBasicCompiler->'$(GenBuildToolsetDirectory)Roslyn/bincore/%(RelativePath)');@(_CompilerServer->'$(GenBuildToolsetDirectory)Roslyn/bincore/%(Filename)%(Extension)')" />
     </ItemGroup>
     <Delete Condition="'$(MSBuildHardenedGraph)' != 'true'" Files="@(_ObsoleteCompiler)" />
-    <Copy SourceFiles="@(_SourceLinkBuild)" DestinationFiles="@(_SourceLinkBuild->'$(GenBuildToolsetDirectory)Sdks/%(Package)/build/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_SourceLinkMultiTargetingBuild)" DestinationFiles="@(_SourceLinkMultiTargetingBuild->'$(GenBuildToolsetDirectory)Sdks/%(Package)/buildMultiTargeting/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_ArcadeBuild)" DestinationFiles="@(_ArcadeBuild->'$(GenBuildToolsetDirectory)Arcade/TargetFramework/build/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_ArcadeMultiTargetingBuild)" DestinationFiles="@(_ArcadeMultiTargetingBuild->'$(GenBuildToolsetDirectory)Arcade/TargetFramework/buildMultiTargeting/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_ArcadeSdkTools)" DestinationFiles="@(_ArcadeSdkTools->'$(GenBuildToolsetDirectory)Arcade/Sdk/tools/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_ArcadeSdkEntry)" DestinationFiles="@(_ArcadeSdkEntry->'$(GenBuildToolsetDirectory)Arcade/Sdk/sdk/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_GenFacadesBuild)" DestinationFiles="@(_GenFacadesBuild->'$(GenBuildToolsetDirectory)Arcade/GenFacades/build/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_TemplatingBuild)" DestinationFiles="@(_TemplatingBuild->'$(GenBuildToolsetDirectory)Arcade/Templating/build/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_XliffBuild)" DestinationFiles="@(_XliffBuild->'$(GenBuildToolsetDirectory)Arcade/XliffTasks/build/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_XliffCrossTargetingBuild)" DestinationFiles="@(_XliffCrossTargetingBuild->'$(GenBuildToolsetDirectory)Arcade/XliffTasks/buildCrossTargeting/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <ItemGroup>
       <_NetAnalyzerBuild Include="$(_NetAnalyzers)Build/**/*" />
       <_NetAnalyzerConfig Include="$(_NetAnalyzers)GlobalAnalyzerConfigs/**/*" />
