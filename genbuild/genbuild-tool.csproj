@@ -15,10 +15,11 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <None Update="README.md" Pack="true" PackagePath="\" />
+    <!-- NuGet appends the glob's relative path, including extensionless executables. -->
     <None Include="$(GenBuildToolsetDirectory)**/*"
           Exclude="$(GenBuildToolsetDirectory)**/*.runtimeconfig.dev.json"
           Pack="$(IncludeToolsetFiles)"
-          PackagePath="tools/net11.0/any/toolset/%(RecursiveDir)%(Filename)%(Extension)"
+          PackagePath="tools/net11.0/any/toolset/"
           Visible="false" />
   </ItemGroup>
 </Project>
