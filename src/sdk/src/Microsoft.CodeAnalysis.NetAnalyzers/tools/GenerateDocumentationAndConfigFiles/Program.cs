@@ -35,7 +35,9 @@ namespace GenerateDocumentationAndConfigFiles
             const string validateOnlyPrefix = "-validateOnly:";
             const string analyzerVersionTemplate = "${AnalyzerVersion}";
 
-            if (args.Length != expectedArguments)
+            // Genbuild consumes only build authoring and global configs, not package documentation or rulesets.
+            var configOnly = args.Length == expectedArguments + 1 && args[expectedArguments] == "--config-only";
+            if (args.Length != expectedArguments && !configOnly)
             {
                 await Console.Error.WriteLineAsync($"Expected {expectedArguments} arguments, found {args.Length}: {string.Join(';', args)}").ConfigureAwait(false);
                 return 1;
@@ -128,10 +130,21 @@ namespace GenerateDocumentationAndConfigFiles
 
                 rulesMetadata.Add(assemblyName, assemblyRulesMetadata);
 
+                if (configOnly)
+                {
+                    continue;
+                }
+
                 foreach (var id in analyzerFileReference.GetFixers().SelectMany(fixer => fixer.FixableDiagnosticIds))
                 {
                     fixableDiagnosticIds.Add(id);
                 }
+            }
+
+            if (configOnly)
+            {
+                createPropsFiles();
+                return await createConfigsAndTargetsAsync().ConfigureAwait(false);
             }
 
             createRulesetAndEditorconfig(
@@ -216,21 +229,26 @@ namespace GenerateDocumentationAndConfigFiles
                 return 1;
             }
 
-            if (!await createGlobalConfigFilesAsync().ConfigureAwait(false))
-            {
-                return 2;
-            }
-
-            CreateTargetsFile(
-                targetsFileDir,
-                targetsFileName,
-                analyzerPackageName,
-                categories.OrderBy(c => c),
-                globalConfigFileNames);
-
-            return 0;
+            return await createConfigsAndTargetsAsync().ConfigureAwait(false);
 
             // Local functions.
+            async Task<int> createConfigsAndTargetsAsync()
+            {
+                if (!await createGlobalConfigFilesAsync().ConfigureAwait(false))
+                {
+                    return 2;
+                }
+
+                CreateTargetsFile(
+                    targetsFileDir,
+                    targetsFileName,
+                    analyzerPackageName,
+                    categories.OrderBy(c => c),
+                    globalConfigFileNames);
+
+                return 0;
+            }
+
             static void AnalyzerFileReference_AnalyzerLoadFailed(object? sender, AnalyzerLoadFailureEventArgs e)
                 => throw e.Exception ?? new NotSupportedException(e.Message);
 
