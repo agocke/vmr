@@ -1,0 +1,57 @@
+<Project>
+  <!--
+    genbuild.proj imports this into component requests. GetGenBuildPayload returns the files the build places in
+    OutDir, from the same item sets Common and the SDK copy, so the caller can stage them without enumerating the
+    output directory. RelativePath is the file's path below OutDir; GenBuildProject names the producing project.
+    Projects that write other files to OutDir add them as GenBuildPayload items with RelativePath metadata.
+  -->
+  <Target Name="GetGenBuildPayload" DependsOnTargets="Build" Returns="@(_GenBuildPayload)">
+    <PropertyGroup>
+      <_GenBuildOutDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OutDir)'))</_GenBuildOutDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_GenBuildPayload Include="@(IntermediateAssembly->'$(_GenBuildOutDir)%(Filename)%(Extension)')"
+                        RelativePath="%(IntermediateAssembly.Filename)%(IntermediateAssembly.Extension)" />
+      <_GenBuildPayload Include="@(_DebugSymbolsOutputPath->'%(FullPath)')"
+                        Condition="'$(_DebugSymbolsProduced)' == 'true' and '$(SkipCopyingSymbolsToOutputDirectory)' != 'true' and '$(CopyOutputSymbolsToOutputDirectory)' != 'false'"
+                        RelativePath="%(_DebugSymbolsOutputPath.Filename)%(_DebugSymbolsOutputPath.Extension)" />
+      <_GenBuildPayload Include="@(FinalDocFile->'%(FullPath)')"
+                        Condition="'$(_DocumentationFileProduced)' == 'true' and '$(CopyDocumentationFileToOutputDirectory)' != 'false'"
+                        RelativePath="%(FinalDocFile.Filename)%(FinalDocFile.Extension)" />
+      <_GenBuildPayload Include="@(IntermediateSatelliteAssembliesWithTargetPath->'$(_GenBuildOutDir)%(Culture)/$(TargetName).resources.dll')"
+                        RelativePath="%(IntermediateSatelliteAssembliesWithTargetPath.Culture)/$(TargetName).resources.dll" />
+      <_GenBuildPayload Include="@(ReferenceCopyLocalPaths->'$(_GenBuildOutDir)%(DestinationSubDirectory)%(Filename)%(Extension)')"
+                        RelativePath="%(ReferenceCopyLocalPaths.DestinationSubDirectory)%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)" />
+      <_GenBuildPayload Include="@(AppConfigWithTargetPath->'$(_GenBuildOutDir)%(TargetPath)')" RelativePath="%(AppConfigWithTargetPath.TargetPath)" />
+      <_GenBuildPayload Include="@(_SourceItemsToCopyToOutputDirectory->'$(_GenBuildOutDir)%(TargetPath)')" RelativePath="%(_SourceItemsToCopyToOutputDirectory.TargetPath)" />
+      <_GenBuildPayload Include="@(_SourceItemsToCopyToOutputDirectoryAlways->'$(_GenBuildOutDir)%(TargetPath)')" RelativePath="%(_SourceItemsToCopyToOutputDirectoryAlways.TargetPath)" />
+      <_GenBuildPayload Include="@(_SourceItemsToCopyToOutputDirectoryIfDifferent->'$(_GenBuildOutDir)%(TargetPath)')" RelativePath="%(_SourceItemsToCopyToOutputDirectoryIfDifferent.TargetPath)" />
+      <_GenBuildPayload Include="$(ProjectDepsFilePath)" Condition="'$(GenerateDependencyFile)' == 'true'" RelativePath="$(ProjectDepsFileName)" />
+      <_GenBuildPayload Include="$(ProjectRuntimeConfigFilePath)" Condition="'$(GenerateRuntimeConfigurationFiles)' == 'true'" RelativePath="$(ProjectRuntimeConfigFileName)" />
+      <_GenBuildPayload Include="@(GenBuildPayload)" />
+      <_GenBuildPayload GenBuildProject="$(MSBuildProjectName)" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+    GetGenBuildPackageFiles returns the source files the project packs (None items with PackagePath), so the caller
+    can lay out package content the project owns without globbing the project's directories. PackageFile is the
+    file's path in the package; PackageFolder is its top-level package folder, if any.
+  -->
+  <Target Name="GetGenBuildPackageFiles" Returns="@(_GenBuildPackageFile)">
+    <ItemGroup>
+      <_GenBuildPackageSource Include="@(None)"
+                              Condition="'%(None.PackagePath)' != '' and '%(None.Pack)' != 'false' and ($([System.String]::Copy('%(None.PackagePath)').EndsWith('/')) or $([System.String]::Copy('%(None.PackagePath)').EndsWith('\')))"
+                              PackageFile="%(None.PackagePath)%(None.RecursiveDir)%(None.Filename)%(None.Extension)" />
+      <_GenBuildPackageSource Include="@(None)"
+                              Condition="'%(None.PackagePath)' != '' and '%(None.Pack)' != 'false' and !$([System.String]::Copy('%(None.PackagePath)').EndsWith('/')) and !$([System.String]::Copy('%(None.PackagePath)').EndsWith('\'))"
+                              PackageFile="%(None.PackagePath)" />
+      <_GenBuildPackageFile Include="@(_GenBuildPackageSource->'%(FullPath)')"
+                            PackageFile="$([System.String]::Copy('%(_GenBuildPackageSource.PackageFile)').Replace('\', '/'))"
+                            GenBuildProject="$(MSBuildProjectName)" />
+      <_GenBuildPackageFile Condition="$([System.String]::Copy('%(_GenBuildPackageFile.PackageFile)').Contains('/'))">
+        <PackageFolder>$([System.String]::Copy('%(_GenBuildPackageFile.PackageFile)').Substring(0, $([System.String]::Copy('%(_GenBuildPackageFile.PackageFile)').IndexOf('/'))))</PackageFolder>
+      </_GenBuildPackageFile>
+    </ItemGroup>
+  </Target>
+</Project>

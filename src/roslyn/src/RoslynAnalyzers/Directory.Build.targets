@@ -34,7 +34,8 @@
   <!-- Add analyzer release tracking additional files -->
   <!-- Unshipped release -->
   <ItemGroup Condition="'$(ReleaseTrackingOptOut)' != 'true' AND Exists('$(MSBuildProjectDirectory)\AnalyzerReleases.Unshipped.md')">
-    <AdditionalFiles Include="$(MSBuildProjectDirectory)\AnalyzerReleases.Unshipped.md" />
+    <_UnshippedAnalyzerReleaseFile Include="$(MSBuildProjectDirectory)\AnalyzerReleases.Unshipped.md" />
+    <AdditionalFiles Include="@(_UnshippedAnalyzerReleaseFile)" />
     <!-- Copy the unshipped releases file to output directory so it can be used in 'GenerateGlobalAnalyzerConfigs' post-build target -->
     <!-- Include unshipped file also as 'None' - Workaround for 'CopyToOutputDirectory' not being respected for additional files -->
     <None Update="AnalyzerReleases.Unshipped.md">
@@ -44,7 +45,8 @@
   </ItemGroup>
   <!-- Shipped releases -->
   <ItemGroup  Condition="'$(ReleaseTrackingOptOut)' != 'true' AND Exists('$(MSBuildProjectDirectory)\AnalyzerReleases.Shipped.md')">
-    <AdditionalFiles Include="$(MSBuildProjectDirectory)\AnalyzerReleases.Shipped.md" />
+    <_ShippedAnalyzerReleaseFile Include="$(MSBuildProjectDirectory)\AnalyzerReleases.Shipped.md" />
+    <AdditionalFiles Include="@(_ShippedAnalyzerReleaseFile)" />
     <!-- Copy the shipped releases file to output directory so it can be used in 'GenerateGlobalAnalyzerConfigs' post-build target -->
     <!-- Include shipped file also as 'None' - Workaround for 'CopyToOutputDirectory' not being respected for additional files -->
     <None Update="AnalyzerReleases.Shipped.md">
@@ -54,8 +56,12 @@
   </ItemGroup>
 
   <Target Name="BeforeBuild" Condition="'$(ReleaseTrackingOptOut)' != 'true'" >
-    <Error Condition="!Exists('$(MSBuildProjectDirectory)\AnalyzerReleases.Shipped.md')" Text="Create a new empty file named 'AnalyzerReleases.Shipped.md' in the project directory" />
-    <Error Condition="!Exists('$(MSBuildProjectDirectory)\AnalyzerReleases.Unshipped.md')" Text="Create a new empty file named 'AnalyzerReleases.Unshipped.md' in the project directory" />
+    <Error Condition="'$(MSBuildHardenedGraph)' != 'true' and '@(_ShippedAnalyzerReleaseFile)' == ''" Text="Create a new empty file named 'AnalyzerReleases.Shipped.md' in the project directory" />
+    <Error Condition="'$(MSBuildHardenedGraph)' != 'true' and '@(_UnshippedAnalyzerReleaseFile)' == ''" Text="Create a new empty file named 'AnalyzerReleases.Unshipped.md' in the project directory" />
+    <Error Condition="'$(MSBuildHardenedGraph)' == 'true' and '@(_ShippedAnalyzerReleaseFile)' == ''" Text="Create a new empty file named 'AnalyzerReleases.Shipped.md' in the project directory"
+           DeclaredInputs="" DeclaredOutputs="" />
+    <Error Condition="'$(MSBuildHardenedGraph)' == 'true' and '@(_UnshippedAnalyzerReleaseFile)' == ''" Text="Create a new empty file named 'AnalyzerReleases.Unshipped.md' in the project directory"
+           DeclaredInputs="" DeclaredOutputs="" />
   </Target>
 
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />

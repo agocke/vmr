@@ -67,7 +67,7 @@
     <PackageReference Include="System.IO.Hashing" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(BuildSdkLayout)' != 'false'">
     <!-- Don't reference MS.NET.Build.Extensions.Tasks, but make sure it builds before this project -->
     <ProjectReference Include="..\Microsoft.NET.Build.Extensions.Tasks\Microsoft.NET.Build.Extensions.Tasks.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
@@ -120,8 +120,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="..\Common\Resources\Strings.resx" LinkBase="Resources" GenerateSource="True" Namespace="Microsoft.NET.Build.Tasks" />
-    <EmbeddedResource Include="..\..\Resolvers\Microsoft.NET.Sdk.WorkloadManifestReader\Strings.resx" LinkBase="Resources\WorkloadManifestReoder" GenerateSource="True" Namespace="Microsoft.NET.Sdk.Localization" />
+    <EmbeddedResource Include="..\Common\Resources\Strings.resx" LinkBase="Resources" GenerateSource="True" Namespace="Microsoft.NET.Build.Tasks">
+      <XlfTranslatedFilename Condition="'$(MSBuildHardenedGraph)' == 'true'">Microsoft.NET.Build.Tasks.Strings</XlfTranslatedFilename>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\Resolvers\Microsoft.NET.Sdk.WorkloadManifestReader\Strings.resx" LinkBase="Resources\WorkloadManifestReoder" GenerateSource="True" Namespace="Microsoft.NET.Sdk.Localization">
+      <XlfTranslatedFilename Condition="'$(MSBuildHardenedGraph)' == 'true'">Microsoft.NET.Sdk.Localization.Strings</XlfTranslatedFilename>
+    </EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>
@@ -142,7 +146,7 @@
     <Folder Include="FrameworkPackages\" />
   </ItemGroup>
 
-  <Target Name="PrepareAdditionalFilesToLayout" BeforeTargets="AssignTargetPaths">
+  <Target Name="PrepareAdditionalFilesToLayout" BeforeTargets="AssignTargetPaths" Condition="'$(BuildSdkLayout)' != 'false'">
     <PropertyGroup>
       <_Stage0SdksFolder>$(DOTNET_INSTALL_DIR)\sdk\$(NETCoreSdkVersion)\Sdks</_Stage0SdksFolder>
     </PropertyGroup>
@@ -160,13 +164,13 @@
     </ItemGroup>
   </Target>
 
-  <Target Name="CopyAdditionalFilesToLayout" Condition="'$(TargetFramework)' == ''" DependsOnTargets="PrepareAdditionalFilesToLayout" AfterTargets="Build" Inputs="@(LayoutFile)" Outputs="@(LayoutFile->'$(PackageLayoutOutputPath)%(TargetPath)')">
+  <Target Name="CopyAdditionalFilesToLayout" Condition="'$(TargetFramework)' == '' and '$(BuildSdkLayout)' != 'false'" DependsOnTargets="PrepareAdditionalFilesToLayout" AfterTargets="Build" Inputs="@(LayoutFile)" Outputs="@(LayoutFile->'$(PackageLayoutOutputPath)%(TargetPath)')">
     <Copy SourceFiles="@(LayoutFile)" DestinationFiles="@(LayoutFile->'$(PackageLayoutOutputPath)%(TargetPath)')">
       <Output TaskParameter="DestinationFiles" ItemName="FileWrites" />
     </Copy>
   </Target>
 
-  <Target Name="PackLayout" DependsOnTargets="CopyAdditionalFilesToLayout" BeforeTargets="$(GenerateNuspecDependsOn)">
+  <Target Name="PackLayout" DependsOnTargets="CopyAdditionalFilesToLayout" BeforeTargets="$(GenerateNuspecDependsOn)" Condition="'$(BuildSdkLayout)' != 'false'">
     <ItemGroup>
       <Content Include="$(PackageLayoutOutputPath)**\*" PackagePath="\" />
     </ItemGroup>

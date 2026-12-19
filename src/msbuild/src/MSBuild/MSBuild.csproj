@@ -170,9 +170,11 @@
     </ItemGroup>
   </Target>
 
-  <!-- Include MSBuild.deps.json and MSBuild.runtimeconfig.json in ContentWithTargetPath so they will be copied to the output folder of projects
-       that reference this one. -->
-  <Target Name="AddRuntimeDependenciesToContent" Condition=" '$(TargetFrameworkIdentifier)' == '.NETCoreApp'" BeforeTargets="GetCopyToOutputDirectoryItems">
+  <!-- The SDK exports the generated manifests to reference consumers. In a hardened build, adding them
+       as content would also schedule an in-place copy over the generator's outputs. -->
+  <Target Name="AddRuntimeDependenciesToContent"
+          Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp' and '$(MSBuildHardenedGraph)' != 'true'"
+          BeforeTargets="GetCopyToOutputDirectoryItems">
     <ItemGroup>
       <ContentWithTargetPath Include="$(ProjectDepsFilePath)" CopyToOutputDirectory="PreserveNewest" TargetPath="$(ProjectDepsFileName)" />
 

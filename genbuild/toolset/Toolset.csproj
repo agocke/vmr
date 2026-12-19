@@ -8,33 +8,56 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="ComposeDependencies.cs" />
-    <ProjectReference Include="../../src/nuget-client/src/NuGet.Core/NuGet.Build.Tasks/NuGet.Build.Tasks.csproj"
-                      AdditionalProperties="TargetFrameworks=net10.0" />
-    <ProjectReference Include="../../src/nuget-client/src/NuGet.Core/Microsoft.Build.NuGetSdkResolver/Microsoft.Build.NuGetSdkResolver.csproj"
-                      AdditionalProperties="TargetFrameworks=net10.0" />
+    <ProjectReference Include="../../src/nuget-client/src/NuGet.Core/NuGet.Build.Tasks/NuGet.Build.Tasks.csproj" />
+    <ProjectReference Include="../../src/nuget-client/src/NuGet.Core/Microsoft.Build.NuGetSdkResolver/Microsoft.Build.NuGetSdkResolver.csproj" />
     <PackageReference Include="Microsoft.NET.HostModel" Version="$(MicrosoftNETHostModelPackageVersion)" />
     <PackageReference Include="Microsoft.Extensions.DependencyModel" Version="$(MicrosoftExtensionsDependencyModelPackageVersion)" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="$(SystemSecurityCryptographyPkcsPackageVersion)" />
     <PackageReference Include="System.IO.Hashing" Version="$(SystemIOHashingPackageVersion)" />
-    <PackageDownload Include="Microsoft.NETCore.App.Ref" Version="[$(GenBuildTargetingPackVersion)]" Condition="'$(GenBuildTargetingPackVersion)' != ''" />
   </ItemGroup>
+  <!-- Download the pack for its overrides unless the SDK already downloads it because it is not installed. -->
+  <Target Name="AddTargetingPackDownload" BeforeTargets="CollectPackageDownloads" DependsOnTargets="ProcessFrameworkReferences" Condition="'$(GenBuildTargetingPackVersion)' != ''">
+    <ItemGroup>
+      <_GenBuildTargetingPackDownload Include="Microsoft.NETCore.App.Ref" Version="[$(GenBuildTargetingPackVersion)]" />
+      <PackageDownload Include="@(_GenBuildTargetingPackDownload)" Exclude="@(PackageDownload)" />
+    </ItemGroup>
+  </Target>
   <Target Name="StageToolDependencies" AfterTargets="Build" Condition="'$(GenBuildToolsetDirectory)' != ''">
-    <Error Condition="'$(GenBuildMSBuildDepsFile)' == ''" Text="Use genbuild.proj to supply the source-built MSBuild dependency manifest." />
-    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(TargetPath)&quot; &quot;$(GenBuildMSBuildDepsFile)&quot; &quot;$(ProjectDepsFilePath)&quot; &quot;$(TargetDir)MSBuild.deps.json&quot;" />
+    <Error Condition="'$(GenBuildMSBuildDepsFile)' == '' and '$(MSBuildHardenedGraph)' != 'true'" Text="Use genbuild.proj to supply the source-built MSBuild dependency manifest." />
+    <Error Condition="'$(GenBuildMSBuildDepsFile)' == '' and '$(MSBuildHardenedGraph)' == 'true'" Text="Use genbuild.proj to supply the source-built MSBuild dependency manifest."
+           DeclaredInputs="" DeclaredOutputs="" />
+    <Exec Condition="'$(MSBuildHardenedGraph)' != 'true'"
+          Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(TargetPath)&quot; &quot;$(GenBuildMSBuildDepsFile)&quot; &quot;$(ProjectDepsFilePath)&quot; &quot;$(TargetDir)MSBuild.deps.json&quot;" />
+    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true'"
+                  Executable="$(MSBuildActionDotNetHost)"
+                  Arguments="$(TargetPath);$(GenBuildMSBuildDepsFile);$(ProjectDepsFilePath);$(TargetDir)MSBuild.deps.json"
+                  DeclaredInputs="$(MSBuildActionDotNetHost);$(TargetPath);$(ProjectRuntimeConfigFilePath);$(GenBuildMSBuildDepsFile);$(ProjectDepsFilePath);@(ReferenceCopyLocalPaths->'$(TargetDir)%(DestinationSubDirectory)%(Filename)%(Extension)')"
+                  DeclaredOutputs="$(TargetDir)MSBuild.deps.json" />
     <ItemGroup>
       <_Dependency Include="@(ReferenceCopyLocalPaths)" Exclude="@(ReferenceCopyLocalPaths->WithMetadataValue('NuGetPackageId', 'Microsoft.Build'));@(ReferenceCopyLocalPaths->WithMetadataValue('NuGetPackageId', 'Microsoft.Build.Framework'));@(ReferenceCopyLocalPaths->WithMetadataValue('NuGetPackageId', 'Microsoft.Build.Utilities.Core'));@(ReferenceCopyLocalPaths->WithMetadataValue('NuGetPackageId', 'Microsoft.Build.Tasks.Core'))" />
       <_NuGetSdkResolver Include="@(_Dependency->WithMetadataValue('Filename', 'Microsoft.Build.NuGetSdkResolver')->WithMetadataValue('Extension', '.dll'))" />
       <_NuGetTarget Include="$(MSBuildThisFileDirectory)../../src/nuget-client/src/NuGet.Core/NuGet.Build.Tasks/NuGet.props;$(MSBuildThisFileDirectory)../../src/nuget-client/src/NuGet.Core/NuGet.Build.Tasks/NuGet.targets;$(MSBuildThisFileDirectory)../../src/nuget-client/src/NuGet.Core/NuGet.Build.Tasks/NuGet.RestoreEx.targets;$(MSBuildThisFileDirectory)../../src/nuget-client/src/NuGet.Core/NuGet.Build.Tasks/NuGet.Build.Tasks.Pack.targets" />
     </ItemGroup>
-    <Error Condition="'@(_NuGetSdkResolver)' == ''" Text="The source-built NuGet SDK resolver is missing." />
-    <Copy SourceFiles="@(_Dependency)" DestinationFiles="@(_Dependency->'$(GenBuildToolsetDirectory)%(DestinationSubDirectory)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_NuGetSdkResolver)" DestinationFolder="$(GenBuildToolsetDirectory)SdkResolvers/Microsoft.Build.NuGetSdkResolver/" SkipUnchangedFiles="true" />
-    <!-- Independent SDK task actions do not run inside the driver's additional-deps context. -->
-    <Copy SourceFiles="@(_Dependency)" DestinationFiles="@(_Dependency->'$(GenBuildToolsetDirectory)Sdks/Microsoft.NET.Sdk/tools/$(TargetFramework)/%(DestinationSubDirectory)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_NuGetTarget)" DestinationFolder="$(GenBuildToolsetDirectory)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(TargetPath);$(ProjectDepsFilePath)" DestinationFolder="$(GenBuildToolsetDirectory)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(TargetDir)MSBuild.deps.json" DestinationFolder="$(GenBuildToolsetDirectory)" SkipUnchangedFiles="true" />
-    <Error Condition="'$(GenBuildTargetingPackVersion)' == ''" Text="Use genbuild.proj to select the targeting-pack metadata matching its bundled framework definitions." />
-    <Copy SourceFiles="$(NuGetPackageRoot)microsoft.netcore.app.ref/$(GenBuildTargetingPackVersion)/data/PackageOverrides.txt" DestinationFolder="$(GenBuildToolsetDirectory)PrunePackageData/$(TargetFrameworkVersion.TrimStart('v'))/Microsoft.NETCore.App/" SkipUnchangedFiles="true" />
+    <Error Condition="'@(_NuGetSdkResolver)' == '' and '$(MSBuildHardenedGraph)' != 'true'" Text="The source-built NuGet SDK resolver is missing." />
+    <Error Condition="'@(_NuGetSdkResolver)' == '' and '$(MSBuildHardenedGraph)' == 'true'" Text="The source-built NuGet SDK resolver is missing."
+           DeclaredInputs="" DeclaredOutputs="" />
+    <Error Condition="'$(GenBuildTargetingPackVersion)' == '' and '$(MSBuildHardenedGraph)' != 'true'" Text="Use genbuild.proj to select the targeting-pack metadata matching its bundled framework definitions." />
+    <Error Condition="'$(GenBuildTargetingPackVersion)' == '' and '$(MSBuildHardenedGraph)' == 'true'" Text="Use genbuild.proj to select the targeting-pack metadata matching its bundled framework definitions."
+           DeclaredInputs="" DeclaredOutputs="" />
+    <ItemGroup>
+      <_ToolsetManifest Include="$(TargetPath);$(ProjectDepsFilePath);$(TargetDir)MSBuild.deps.json" />
+      <_ToolsetFile Include="@(_Dependency)" Destination="$(GenBuildToolsetDirectory)%(_Dependency.DestinationSubDirectory)%(_Dependency.Filename)%(_Dependency.Extension)" />
+      <_ToolsetFile Include="@(_NuGetSdkResolver)" Destination="$(GenBuildToolsetDirectory)SdkResolvers/Microsoft.Build.NuGetSdkResolver/%(_NuGetSdkResolver.Filename)%(_NuGetSdkResolver.Extension)" />
+      <!-- Independent SDK task actions do not run inside the driver's additional-deps context. -->
+      <_ToolsetFile Include="@(_Dependency)" Destination="$(GenBuildToolsetDirectory)Sdks/Microsoft.NET.Sdk/tools/$(TargetFramework)/%(_Dependency.DestinationSubDirectory)%(_Dependency.Filename)%(_Dependency.Extension)" />
+      <_ToolsetFile Include="@(_NuGetTarget)" Destination="$(GenBuildToolsetDirectory)%(_NuGetTarget.Filename)%(_NuGetTarget.Extension)" />
+      <_ToolsetFile Include="@(_ToolsetManifest)" Destination="$(GenBuildToolsetDirectory)%(_ToolsetManifest.Filename)%(_ToolsetManifest.Extension)" />
+      <_ToolsetFile Include="$(NuGetPackageRoot)microsoft.netcore.app.ref/$(GenBuildTargetingPackVersion)/data/PackageOverrides.txt"
+                    Destination="$(GenBuildToolsetDirectory)PrunePackageData/$(TargetFrameworkVersion.TrimStart('v'))/Microsoft.NETCore.App/PackageOverrides.txt" />
+    </ItemGroup>
+    <Copy Condition="'$(MSBuildHardenedGraph)' != 'true'"
+          SourceFiles="@(_ToolsetFile)" DestinationFiles="@(_ToolsetFile->'%(Destination)')" SkipUnchangedFiles="true" />
   </Target>
+
+  <Target Name="GetGenBuildToolsetFiles" DependsOnTargets="Build" Returns="@(_ToolsetFile->'%(FullPath)')" />
 </Project>

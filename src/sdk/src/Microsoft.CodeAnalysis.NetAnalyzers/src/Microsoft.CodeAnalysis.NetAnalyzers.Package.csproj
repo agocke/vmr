@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <IsPackable>true</IsPackable>
     <PackageId>Microsoft.CodeAnalysis.NetAnalyzers</PackageId>
     <Description>Microsoft recommended code quality rules and .NET API usage rules implemented as analyzers using the .NET Compiler Platform ("Roslyn").</Description>
@@ -53,9 +54,12 @@
     <ProjectReference Include="$(NetAnalyzersRootDir)tools\GenerateDocumentationAndConfigFiles\GenerateDocumentationAndConfigFiles.csproj" OutputItemType="_GenerateDocumentationAndConfigFilesPath" />
   </ItemGroup>
 
+  <Import Project="NetAnalyzerManifests.targets" />
+
   <!-- Needs to run as part of the build (not Pack) as redist.csproj relies on the produced content. -->
   <Target Name="GenerateAnalyzerConfigAndDocumentationFiles"
           BeforeTargets="AfterBuild"
+          Condition="'$(MSBuildHardenedGraph)' != 'true'"
           DependsOnTargets="ResolveProjectReferences">
     <PropertyGroup>
       <EscapeDirectorySuffix Condition="'$(OS)' == 'Windows_NT'">\</EscapeDirectorySuffix>
@@ -67,9 +71,6 @@
       <AnalyzerDocumentationFileDir>$(NetAnalyzersRootDir)src</AnalyzerDocumentationFileDir>
       <AnalyzerSarifFileDir>$(NetAnalyzersRootDir)src</AnalyzerSarifFileDir>
 
-      <PackagePropsFileName>$(PackageId).props</PackagePropsFileName>
-      <PackageTargetsFileName>$(PackageId).targets</PackageTargetsFileName>
-      <DisableNETAnalyzersPackagePropsFileName>DisableNETAnalyzersForNuGetPackage.props</DisableNETAnalyzersPackagePropsFileName>
       <AnalyzerDocumentationFileName>$(PackageId).md</AnalyzerDocumentationFileName>
       <AnalyzerSarifFileName>$(PackageId).sarif.template</AnalyzerSarifFileName>
       <AnalyzerSarifTemplateProperties>AnalyzerVersion=$(VersionPrefix)</AnalyzerSarifTemplateProperties>
@@ -98,6 +99,7 @@
 
   <Target Name="IncludeGeneratedFilesInPackage"
           BeforeTargets="$(GenerateNuspecDependsOn)"
+          Condition="'$(MSBuildHardenedGraph)' != 'true'"
           DependsOnTargets="GenerateAnalyzerConfigAndDocumentationFiles">
     <ItemGroup>
       <None Include="$(GeneratedRulesetsDir)/**/*" Pack="true" PackagePath="/rulesets" Visible="false" />

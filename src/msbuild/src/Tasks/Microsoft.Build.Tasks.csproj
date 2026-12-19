@@ -24,13 +24,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="system.design\system.design.txt">
-      <Type>Resx</Type>
-      <WithCulture>false</WithCulture>
-      <ManifestResourceName>%(Filename)</ManifestResourceName>
-      <FullClassName>Microsoft.Build.Tasks.SR</FullClassName>
-      <LogicalName>System.Design.resources</LogicalName>
-    </EmbeddedResource>
+    <EmbeddedResource Include="system.design\system.design.resx" ManifestResourceName="system.design"
+                      LogicalName="System.Design.resources" GenerateSource="false" XlfInput="false" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\GlobalUsings.cs" Link="GlobalUsings.cs" />
@@ -481,14 +476,6 @@
     <EmbeddedResource Include="BootstrapperUtil\xmltoconfig.xsl">
       <LogicalName>Microsoft.Build.Tasks.Deployment.Bootstrapper.xmltoconfig.xsl</LogicalName>
     </EmbeddedResource>
-    <TextStringResource Include="system.design\System.Design.txt">
-      <ResFile>System.Design</ResFile>
-      <Sealed>true</Sealed>
-      <Visibility>internal</Visibility>
-      <GenerateResource>true</GenerateResource>
-      <FullClassName>Microsoft.Build.Tasks.SR</FullClassName>
-      <LogicalName>System.Design.resources</LogicalName>
-    </TextStringResource>
     <!-- Files to copy -->
     <DataFile Include="Microsoft.Common.targets">
       <SubType>Designer</SubType>
@@ -639,8 +626,12 @@
          Framework and Utilities assemblies can overwrite the current-TFM implementation assemblies and cause
          the generated benchmark executable to fail with BadImageFormatException. Benchmark builds do not need
          the RoslynCodeTaskFactory payload. -->
-    <ProjectReference Include="..\Framework\Microsoft.Build.Framework.csproj" SetTargetFramework="TargetFramework=netstandard2.0" OutputItemType="NetstandardRefAssemblies" />
-    <ProjectReference Include="..\Utilities\Microsoft.Build.Utilities.csproj" SetTargetFramework="TargetFramework=netstandard2.0" OutputItemType="NetstandardRefAssemblies" />
+    <ProjectReference Include="..\Framework\Microsoft.Build.Framework.csproj" SetTargetFramework="TargetFramework=netstandard2.0" OutputItemType="NetstandardRefAssemblies">
+      <ReferenceOutputAssembly Condition="'$(MSBuildHardenedGraph)' == 'true'">false</ReferenceOutputAssembly>
+    </ProjectReference>
+    <ProjectReference Include="..\Utilities\Microsoft.Build.Utilities.csproj" SetTargetFramework="TargetFramework=netstandard2.0" OutputItemType="NetstandardRefAssemblies">
+      <ReferenceOutputAssembly Condition="'$(MSBuildHardenedGraph)' == 'true'">false</ReferenceOutputAssembly>
+    </ProjectReference>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Framework\Microsoft.Build.Framework.csproj" />

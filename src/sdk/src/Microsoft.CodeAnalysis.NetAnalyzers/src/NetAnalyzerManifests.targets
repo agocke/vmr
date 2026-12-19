@@ -1,0 +1,46 @@
+<Project>
+  <PropertyGroup>
+    <PackagePropsFileName>$(PackageId).props</PackagePropsFileName>
+    <PackageTargetsFileName>$(PackageId).targets</PackageTargetsFileName>
+    <DisableNETAnalyzersPackagePropsFileName>DisableNETAnalyzersForNuGetPackage.props</DisableNETAnalyzersPackagePropsFileName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Shipped versions from AnalyzerReleases.Shipped.md plus the next (unshipped) version. -->
+    <_NetAnalyzerConfigVersion Include="5;6;7;8;9;10;11" />
+    <_NetAnalyzerConfigFamily Include="analysislevel;analysisleveldesign;analysisleveldocumentation;analysislevelglobalization;analysislevelinteroperability;analysislevelmaintainability;analysislevelnaming;analysislevelperformance;analysislevelreliability;analysislevelsecurity;analysislevelusage" />
+    <_NetAnalyzerConfigMode Include="default;none;minimum;recommended;all;default_warnaserror;none_warnaserror;minimum_warnaserror;recommended_warnaserror;all_warnaserror" />
+  </ItemGroup>
+
+  <Target Name="GetGenBuildNetAnalyzerFiles" Returns="@(_GenBuildNetAnalyzerFile)">
+    <ItemGroup>
+      <_NetAnalyzerConfigPrefix Include="@(_NetAnalyzerConfigVersion)" Family="%(_NetAnalyzerConfigFamily.Identity)" />
+      <_NetAnalyzerConfigVariant Include="@(_NetAnalyzerConfigPrefix)" Mode="%(_NetAnalyzerConfigMode.Identity)" />
+      <_NetAnalyzerConfigFile Include="@(_NetAnalyzerConfigVariant->'%(Family)_%(Identity)_%(Mode).globalconfig')" />
+      <_NetAnalyzerBuildFile Include="$(PackagePropsFileName);$(PackageTargetsFileName);$(DisableNETAnalyzersPackagePropsFileName)" />
+      <_NetAnalyzerBuildFile RelativePath="%(Identity)" />
+      <_NetAnalyzerConfigFile RelativePath="config/%(Identity)" />
+      <_GenBuildNetAnalyzerFile Include="@(_NetAnalyzerBuildFile->'$(PackagePropsTargetsFileDir)/%(Identity)');@(_NetAnalyzerConfigFile->'$(GeneratedGlobalAnalyzerConfigsDir)/%(Identity)')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_GenerateDeclaredNetAnalyzerFiles" BeforeTargets="AfterBuild"
+          Condition="'$(MSBuildHardenedGraph)' == 'true'"
+          DependsOnTargets="ResolveProjectReferences;GetGenBuildNetAnalyzerFiles">
+    <PropertyGroup>
+      <_NetAnalyzerTool>@(_GenerateDocumentationAndConfigFilesPath)</_NetAnalyzerTool>
+      <_NetAnalyzerToolDir>$([System.IO.Path]::GetDirectoryName('$(_NetAnalyzerTool)'))/</_NetAnalyzerToolDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_NetAnalyzerAssemblyInput Include="@(AnalyzerNupkgAssembly->'$(ArtifactsBinDir)%(Filename)/$(Configuration)/$(TargetFramework)/%(Identity)')" />
+      <_NetAnalyzerReleaseInput Include="@(_NetAnalyzerAssemblyInput->'%(RootDir)%(Directory)AnalyzerReleases/%(Filename)/AnalyzerReleases.Shipped.md');@(_NetAnalyzerAssemblyInput->'%(RootDir)%(Directory)AnalyzerReleases/%(Filename)/AnalyzerReleases.Unshipped.md')" />
+      <_NetAnalyzerToolLibrary Include="Humanizer;Microsoft.Bcl.AsyncInterfaces;Microsoft.CodeAnalysis;Microsoft.CodeAnalysis.CSharp;Microsoft.CodeAnalysis.CSharp.Workspaces;Microsoft.CodeAnalysis.VisualBasic;Microsoft.CodeAnalysis.VisualBasic.Workspaces;Microsoft.CodeAnalysis.Workspaces;System.Composition.AttributedModel;System.Composition.Convention;System.Composition.Hosting;System.Composition.Runtime;System.Composition.TypedParts" />
+    </ItemGroup>
+    <!-- Config-only mode ignores the ruleset, editorconfig, documentation and SARIF arguments. -->
+    <DeclaredExec Executable="$(DOTNET_HOST_PATH)"
+                  Arguments="$(_NetAnalyzerTool);-validateOnly:false;unused;unused;$(GeneratedGlobalAnalyzerConfigsDir);$(ArtifactsBinDir);$(Configuration);$(TargetFramework);@(AnalyzerNupkgAssembly, '%3B');$(PackagePropsTargetsFileDir);$(PackagePropsFileName);$(PackagePropsTargetsFileDir);$(PackageTargetsFileName);$(DisableNETAnalyzersPackagePropsFileName);unused;unused;unused;unused;$(VersionPrefix);$(PackageId);true;false;false;true;--config-only"
+                  EnvironmentVariables="DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
+                  DeclaredInputs="$(DOTNET_HOST_PATH);@(_NetAnalyzerAssemblyInput);@(_NetAnalyzerReleaseInput);$(_NetAnalyzerTool);$(_NetAnalyzerToolDir)GenerateDocumentationAndConfigFiles.deps.json;$(_NetAnalyzerToolDir)GenerateDocumentationAndConfigFiles.runtimeconfig.json;@(_NetAnalyzerToolLibrary->'$(_NetAnalyzerToolDir)%(Identity).dll')"
+                  DeclaredOutputs="@(_GenBuildNetAnalyzerFile)" />
+  </Target>
+</Project>

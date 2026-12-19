@@ -16,7 +16,7 @@ access to the component repositories' configured NuGet feeds.
 Run these commands from the **VMR root**:
 
 ```sh
-dotnet msbuild genbuild/genbuild.proj -m:1 -nr:false -bl:{}
+dotnet msbuild -restore genbuild/genbuild.proj -m:1 -nr:false -bl:{}
 ```
 
 This builds the selected MSBuild, SDK-task, Roslyn, SourceLink, NuGet, and Arcade
@@ -57,6 +57,18 @@ compiler-server output with isolated compilation.
 
 `genbuild.proj` is the complete build entry point. `genbuild.csproj` only compiles
 the CLI; building that project alone does not assemble its toolset.
+It builds the components and app projects with `MSBuild` project requests, like
+project references, so its `Restore` target restores all of them; always pass
+`-restore` (or run `genbuild restore` before `genbuild build`). The projects build
+in the invoking MSBuild process and log to its binary log. The task and tool
+package targets still run a separate `dotnet msbuild` per package.
+Components report the files they place in their output directories through
+[`Payload.targets`](Payload.targets)' `GetGenBuildPayload` target, derived from the
+same items Common and the SDK copy; assembly stages those files rather than
+enumerating component output directories. Package content such as `build/`
+targets comes from `GetGenBuildPackageFiles`, which returns the `None` items each
+project packs with a `PackagePath`, so the project that owns the files declares
+them and assembly does not glob other projects' source directories.
 The compiler tasks reference source-built MSBuild Framework and Utilities for
 the task environment. The component pipeline builds
 their `netstandard2.0` compile-time contracts first and ships the modern
@@ -64,17 +76,19 @@ implementations. Building the Roslyn task project separately requires those
 components first, or explicit `GenBuildMSBuildFrameworkAssembly` and
 `GenBuildMSBuildUtilitiesAssembly` paths; cached packages are insufficient.
 
-After the initial component build, reassemble without rebuilding components:
+After the initial component build, reassemble without restoring or explicitly
+rebuilding components (staging still runs the staged components' incremental builds):
 
 ```sh
-dotnet msbuild genbuild/genbuild.proj -p:GenBuildSkipComponentBuild=true -bl:{}
+dotnet msbuild -restore genbuild/genbuild.proj -p:GenBuildSkipComponentBuild=true -bl:{}
 ```
 
 Release is the default for the app, source-built components, and smoke-test
 toolset selection. Use `-p:Configuration=Debug` for debugging. Smoke fixtures
 still exercise their intentional Debug/Release configuration cases. If necessary,
 `GenBuildDotNetHost` and `GenBuildBootstrapSdk` select explicit build-time
-paths to `dotnet` and its SDK directory, respectively.
+paths to `dotnet` and its SDK directory for the package builds and SDK data;
+the components and app use the SDK running `genbuild.proj`.
 After Utilities changes, rebuild both MSBuild and the action-host component
 before skipping component builds: each ships its own Utilities copy.
 
@@ -95,12 +109,51 @@ are needed.
 Bootstrap builds generate the hosted tools' resource accessors with the same
 Arcade implementation compiled against the build-time SDK. That bootstrap
 task is not shipped with the app; graphs use the packaged Arcade hosted tool.
+When bootstrapping with genbuild, run Restore with the same SDK path,
+configuration, and app artifacts directory as Build. Restore records the
+targeting-pack version and `PrunePackageData` membership in a `.bootstrap-sdk.props`
+import under `obj/hardened` (or `GenBuildAppArtifactsDirectory/hardened`).
+Run Restore again when the bootstrap SDK changes. By default, component Restore
+and Build use the executing seed's Arcade and XLIFF tools. Use a freshly
+assembled seed so both integrations come from the same build.
+
+For a clean Linux x64 self-build, set `host` to an absolute path to a .NET
+runtime host, `seed` to the absolute path to the assembled `genbuild.dll`, and
+`native_props` to the absolute path to your [native toolchain bindings](#experimental-launcher-read-enforcement).
+Use the same build properties for Restore and Build:
+
+```sh
+out=$(mktemp -d "$PWD/artifacts/obj/genbuild-bootstrap.XXXXXX")
+run_genbuild() {
+  phase=$1
+  shift
+  env -u DOTNET_ADDITIONAL_DEPS -u MSBuildSDKsPath -u MSBUILD_EXE_PATH \
+    DOTNET_HOST_PATH="$host" "$host" "$seed" "$phase" genbuild/genbuild.proj \
+    -p:Configuration=Release -p:MSBuildGraphRepositoryRoot="$PWD" \
+    -p:MSBuildGraphSdkBindingsDirectory="$out/bindings" \
+    -p:GenBuildOutputDirectory="$out/product" \
+    -p:GenBuildAppArtifactsDirectory="$out/app/" \
+    -p:GenBuildMSBuildArtifactsDirectory="$out/msbuild/" \
+    -p:GenBuildRoslynArtifactsDirectory="$out/roslyn/" \
+    -p:GenBuildSdkArtifactsDirectory="$out/sdk/" \
+    -p:GenBuildSourceLinkArtifactsDirectory="$out/sourcelink/" \
+    -p:GenBuildArcadeArtifactsDirectory="$out/arcade/" \
+    -p:GenBuildArcadeNuGetArtifactsDirectory="$out/arcade-nuget/" \
+    -p:GenBuildNativeToolchainProps="$native_props" "-bl:$out/$phase-{}.binlog" "$@"
+}
+run_genbuild restore
+run_genbuild build --backend ninja -p:MSBuildEmitActionGraph="$out/build.ninja"
+ninja -C "$out" -f build.ninja
+```
+
+Run Ninja again to check for a no-op. To build another generation, set `seed`
+to `$out/product/genbuild.dll` and repeat with a fresh `out` directory.
 
 To build the app and pack its runtime task integrations together, use a unique
 package version:
 
 ```sh
-dotnet msbuild genbuild/genbuild.proj -t:PackTaskPackages \
+dotnet msbuild -restore genbuild/genbuild.proj -t:PackTaskPackages \
   -p:GenBuildTaskPackageVersion=12.0.0-genbuild.1 -m:1 -nr:false -bl:{}
 ```
 
@@ -125,7 +178,7 @@ To package genbuild itself as a .NET global tool, build and pack the app togethe
 with its complete toolset:
 
 ```sh
-dotnet msbuild genbuild/genbuild.proj -t:PackGenBuildTool \
+dotnet msbuild -restore genbuild/genbuild.proj -t:PackGenBuildTool \
   -p:GenBuildToolPackageVersion=12.0.0-genbuild.3 -m:1 -nr:false -bl:{}
 ```
 
@@ -597,8 +650,19 @@ enforcement.
 ### Experimental launcher read enforcement
 
 The Linux app build also compiles `toolset/read-sandbox/genbuild-landlock`
-using `GenBuildCCompiler` (default `cc`). The experimental
-`genbuild build <project> --backend ninja --enforce-reads` option wraps
+using `GenBuildCCompiler` (default `cc` for stock MSBuild). For a hardened
+bootstrap, pass `GenBuildNativeToolchainProps` to import a project file that sets
+`GenBuildCCompiler` to an absolute executable path and lists its exact toolchain
+files in `@(GenBuildCCompilerInput)`, including the compiler's subprocesses,
+headers, and link inputs. Set `GenBuildCCompilerSearchPath` to the pinned tool
+directories if the compiler driver needs `PATH`. The same file is imported in
+the `MSBuild.ActionTaskClient` publish request. Scope the Native AOT bindings
+described above to that project. To select a matching source-built runtime
+pack independently of the host ILCompiler package, set
+`PublishAotUsingRuntimePack=true` and update the `net11.0` `KnownRuntimePack`
+with `RuntimePackLabels=NativeAOT` to the matching `LatestRuntimeFrameworkVersion`.
+
+The experimental `genbuild build <project> --backend ninja --enforce-reads` option wraps
 tasks and direct tool commands with this launcher, except `DeclaredExec`
 invocations that explicitly set `Sandbox="none"`. It also sets
 `UseSharedCompilation=false`: a compiler server started inside one action's

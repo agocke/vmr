@@ -13,13 +13,14 @@
     <CompilerVersionTargetsFile Include="$(IntermediateOutputPath)Microsoft.Managed.Core.CurrentVersions.targets" />
   </ItemGroup>
   <Target Name="UseGenBuildMSBuildUtilities" BeforeTargets="ResolveAssemblyReferences" DependsOnTargets="ResolvePackageAssets">
-    <Error Condition="!Exists('$(GenBuildMSBuildUtilitiesAssembly)')" Text="Build the source MSBuild Utilities netstandard2.0 component first, or set GenBuildMSBuildUtilitiesAssembly to a reference matching the source Framework assembly." />
-    <Error Condition="!Exists('$(GenBuildMSBuildFrameworkAssembly)')" Text="Build the source MSBuild Framework component first, or set GenBuildMSBuildFrameworkAssembly to a reference containing the staged file-access APIs." />
+    <Error Condition="'$(MSBuildHardenedGraph)' != 'true' and !Exists('$(GenBuildMSBuildUtilitiesAssembly)')" Text="Build the source MSBuild Utilities netstandard2.0 component first, or set GenBuildMSBuildUtilitiesAssembly to a reference matching the source Framework assembly." />
+    <Error Condition="'$(MSBuildHardenedGraph)' != 'true' and !Exists('$(GenBuildMSBuildFrameworkAssembly)')" Text="Build the source MSBuild Framework component first, or set GenBuildMSBuildFrameworkAssembly to a reference containing the staged file-access APIs." />
     <ItemGroup>
       <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Build.Framework'" />
-      <Reference Include="Microsoft.Build.Framework" HintPath="$(GenBuildMSBuildFrameworkAssembly)" Private="false" />
+      <Reference Include="Microsoft.Build.Framework" HintPath="$(GenBuildMSBuildFrameworkAssembly)" Private="false" Condition="'$(MSBuildHardenedGraph)' != 'true'" />
       <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Build.Utilities.Core'" />
-      <Reference Include="Microsoft.Build.Utilities.Core" HintPath="$(GenBuildMSBuildUtilitiesAssembly)" Private="false" />
+      <Reference Include="Microsoft.Build.Utilities.Core" HintPath="$(GenBuildMSBuildUtilitiesAssembly)" Private="false" Condition="'$(MSBuildHardenedGraph)' != 'true'" />
+      <Reference Include="$(GenBuildMSBuildFrameworkAssembly);$(GenBuildMSBuildUtilitiesAssembly)" Private="false" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
     </ItemGroup>
   </Target>
   <Target Name="GenerateCompilerVersionTargets" BeforeTargets="AssignTargetPaths" DependsOnTargets="GenerateCompilerVersionTargetsFile">
@@ -42,7 +43,11 @@
   </PropertyGroup>
 </Project>]]></_CompilerVersionTargetsFileContent>
     </PropertyGroup>
-    <WriteLinesToFile File="@(CompilerVersionTargetsFile)" Lines="$(_CompilerVersionTargetsFileContent)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile Condition="'$(MSBuildHardenedGraph)' != 'true'"
+                      File="@(CompilerVersionTargetsFile)" Lines="$(_CompilerVersionTargetsFileContent)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile Condition="'$(MSBuildHardenedGraph)' == 'true'"
+                      File="@(CompilerVersionTargetsFile)" Lines="$(_CompilerVersionTargetsFileContent)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      DeclaredInputs="" DeclaredOutputs="@(CompilerVersionTargetsFile)" />
   </Target>
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />
 </Project>

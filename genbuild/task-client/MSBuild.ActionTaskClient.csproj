@@ -5,11 +5,12 @@
     <PublishAot>true</PublishAot>
     <SelfContained>true</SelfContained>
     <ProduceReferenceAssembly Condition="'$(MSBuildHardenedGraph)' == 'true'">false</ProduceReferenceAssembly>
-    <UseAppHost Condition="'$(_IsPublishing)' != 'true'">true</UseAppHost>
+    <UseAppHost Condition="'$(_IsPublishing)' != 'true' and '$(MSBuildHardenedGraph)' != 'true'">true</UseAppHost>
     <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
     <InvariantGlobalization>true</InvariantGlobalization>
     <OptimizationPreference>Size</OptimizationPreference>
   </PropertyGroup>
+  <Import Project="$(GenBuildTaskClientNativeToolchainProps)" Condition="'$(GenBuildTaskClientNativeToolchainProps)' != ''" />
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="../../src/msbuild/src/MSBuild.ActionTaskHost/TaskClient.cs" Link="TaskClient.cs" />

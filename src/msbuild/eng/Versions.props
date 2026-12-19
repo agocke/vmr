@@ -14,7 +14,10 @@
       This can cause issues when building downstream repos in the orchestrated build if the time MSBuild
       is built crosses a UTC date boundary.
     -->
-    <DotNetUseShippingVersions Condition="'$(DotNetBuildFromVMR)' != 'true'">true</DotNetUseShippingVersions>
+    <!-- Graph builds likewise avoid wall-clock versions unless a build date is supplied. -->
+    <DotNetUseShippingVersions Condition="'$(DotNetBuildFromVMR)' != 'true' and
+        (('$(MSBuildRestoreGraphInputs)' != 'true' and '$(MSBuildHardenedGraph)' != 'true') or
+         '$(OfficialBuildId)' != '' or '$(DeterministicTimestamp)' != '' or '$(SOURCE_DATE_EPOCH)' != '')">true</DotNetUseShippingVersions>
   </PropertyGroup>
 
   <!-- Arcade features -->
@@ -60,9 +63,9 @@
     <MicrosoftVisualStudioTelemetryVersion>17.14.18</MicrosoftVisualStudioTelemetryVersion>
     <!-- Microsoft.VisualStudio.SolutionPersistence is maintained in eng/dependabot/Packages.props -->
 
-    <!-- DotNetCliVersion MUST match the dotnet version in global.json.
-         Otherwise, this version of dotnet will not be installed and the build will error out. -->
-    <DotNetCliVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\global.json')), '"dotnet": "([^"]*)"').Groups.get_Item(1))</DotNetCliVersion>
+    <!-- DotNetCliVersion must match global.json for legacy SDK discovery.
+         Hardened graph construction already has a selected SDK. -->
+    <DotNetCliVersion Condition="'$(MSBuildHardenedGraph)' != 'true'">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\global.json')), '"dotnet": "([^"]*)"').Groups.get_Item(1))</DotNetCliVersion>
 
     <!-- These are manually updated since they are text-only source packages and can't be
        overridden in source-build, see https://github.com/dotnet/msbuild/issues/6960.

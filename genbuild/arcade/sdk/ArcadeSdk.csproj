@@ -44,6 +44,9 @@
     <None Include="$(_ArcadeSource)Microsoft.DotNet.Arcade.Sdk/tools/**/*" Pack="true" PackagePath="tools/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="$(_ArcadeSource)Microsoft.DotNet.Arcade.Sdk/toolset/**/*" Pack="true" PackagePath="toolset/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
+  <ItemGroup>
+    <GenBuildPayload Include="$(TargetDir)DefaultVersions.Generated.props" RelativePath="DefaultVersions.Generated.props" />
+  </ItemGroup>
   <Target Name="WriteSdkVersions" BeforeTargets="BeforeBuild">
     <ItemGroup>
       <_SdkVersionLine Include="&lt;Project&gt;;&lt;PropertyGroup&gt;" />

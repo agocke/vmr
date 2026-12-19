@@ -10,7 +10,11 @@
     <Reference Include="$(GenBuildMSBuildUtilitiesAssembly)" Private="false" />
   </ItemGroup>
   <Target Name="StageTasks" AfterTargets="Build"
-          Condition="'$(GenBuildToolsetDirectory)' != '' and '$(MSBuildHardenedGraph)' != 'true'">
-    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GenBuildToolsetDirectory)" SkipUnchangedFiles="true" />
+          Condition="'$(GenBuildToolsetDirectory)' != ''">
+    <Copy Condition="'$(MSBuildHardenedGraph)' != 'true'"
+          SourceFiles="$(TargetPath)" DestinationFolder="$(GenBuildToolsetDirectory)" SkipUnchangedFiles="true" />
+    <CopyFiles Condition="'$(MSBuildHardenedGraph)' == 'true'"
+               SourceFiles="$(TargetPath)" DestinationFiles="$(GenBuildToolsetDirectory)$(TargetFileName)"
+               DeclaredInputs="$(TargetPath)" DeclaredOutputs="$(GenBuildToolsetDirectory)$(TargetFileName)" />
   </Target>
 </Project>

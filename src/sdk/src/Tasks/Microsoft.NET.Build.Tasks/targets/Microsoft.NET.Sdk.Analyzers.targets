@@ -40,8 +40,8 @@ Copyright (c) .NET Foundation. All rights reserved.
          AnalysisLevelPrefix is used to set the EffectiveAnalysisLevel below.
          AnalysisLevelSuffix is processed further in Microsoft.CodeAnalysis.NetAnalyzers.targets imported below.
     -->
-    <AnalysisLevelPrefix Condition="$(AnalysisLevel.Contains('-'))">$([System.Text.RegularExpressions.Regex]::Replace($(AnalysisLevel), '-(.)*', ''))</AnalysisLevelPrefix>
-    <AnalysisLevelSuffix Condition="'$(AnalysisLevelPrefix)' != ''">$([System.Text.RegularExpressions.Regex]::Replace($(AnalysisLevel), '$(AnalysisLevelPrefix)-', ''))</AnalysisLevelSuffix>
+    <AnalysisLevelPrefix Condition="$(AnalysisLevel.Contains('-'))">$(AnalysisLevel.Split('-')[0])</AnalysisLevelPrefix>
+    <AnalysisLevelSuffix Condition="'$(AnalysisLevelPrefix)' != ''">$(AnalysisLevel.Substring($([MSBuild]::Add($(AnalysisLevelPrefix.Length), 1))))</AnalysisLevelSuffix>
 
     <!-- EffectiveAnalysisLevel is used to differentiate from user specified strings (such as 'none')
          and an implied numerical option (such as '4')-->

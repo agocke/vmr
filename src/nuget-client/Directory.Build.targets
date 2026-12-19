@@ -8,11 +8,18 @@
       generates them as AnyCPU.
     -->
     <GenerateSatelliteAssembliesForCore Condition="'$(GenerateSatelliteAssembliesForCore)' == ''">true</GenerateSatelliteAssembliesForCore>
+    <_NuGetXliffBuildDirectory Condition="'$(ArcadeXliffTasksRoot)' != '' and '$(IsCrossTargetingBuild)' != 'true'">$([MSBuild]::NormalizeDirectory('$(ArcadeXliffTasksRoot)', 'build'))</_NuGetXliffBuildDirectory>
+    <_NuGetXliffBuildDirectory Condition="'$(ArcadeXliffTasksRoot)' != '' and '$(IsCrossTargetingBuild)' == 'true'">$([MSBuild]::NormalizeDirectory('$(ArcadeXliffTasksRoot)', 'buildCrossTargeting'))</_NuGetXliffBuildDirectory>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.DotNet.XliffTasks" PrivateAssets="all" Condition="'$(UsingToolXliff)' == 'true'" />
+    <PackageReference Include="Microsoft.DotNet.XliffTasks" PrivateAssets="all" Condition="'$(UsingToolXliff)' == 'true' and '$(_NuGetXliffBuildDirectory)' == ''" />
   </ItemGroup>
+
+  <ImportGroup Condition="'$(_NuGetXliffBuildDirectory)' != ''">
+    <Import Project="$(_NuGetXliffBuildDirectory)Microsoft.DotNet.XliffTasks.props" />
+    <Import Project="$(_NuGetXliffBuildDirectory)Microsoft.DotNet.XliffTasks.targets" />
+  </ImportGroup>
 
   <!--
     Gets a list of target frameworks that the project supports.
