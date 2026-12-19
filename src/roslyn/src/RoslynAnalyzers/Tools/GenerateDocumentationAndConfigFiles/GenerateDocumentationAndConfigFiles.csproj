@@ -7,7 +7,7 @@
     <EnableKnownPackVersionUpdatesForCurrentTargetFramework>false</EnableKnownPackVersionUpdatesForCurrentTargetFramework>
     <NonShipping>true</NonShipping>
     <UseAppHost>false</UseAppHost>
-    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <AutoGenerateBindingRedirects Condition="'$(MSBuildHardenedGraph)' != 'true'">true</AutoGenerateBindingRedirects>
     <RootNamespace>Microsoft.CodeAnalysis</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

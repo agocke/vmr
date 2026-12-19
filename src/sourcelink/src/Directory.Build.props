@@ -1,5 +1,9 @@
 <Project>
 
+  <PropertyGroup>
+    <RepoRoot Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(RepoRoot)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</RepoRoot>
+  </PropertyGroup>
+
   <Import Project="Sdk.props" Sdk="Microsoft.DotNet.Arcade.Sdk" />
 
   <PropertyGroup>

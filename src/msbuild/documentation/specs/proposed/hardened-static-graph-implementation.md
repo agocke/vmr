@@ -148,6 +148,67 @@ history or dependency updates:
 The source manifest retains baseline provenance; local prototype changes are not
 represented as having flowed from the component repositories.
 
+### Future direction: workspace composition
+
+The current `WorkspaceRoot` rule is a coarse glob boundary, not a model for
+composing repositories. Owner-export conventions such as genbuild's
+`GetGenBuildPackageFiles` are a stop-gap: they make cross-project file sharing
+explicit, but require a target protocol and can duplicate information already
+present in project items.
+
+A first-class workspace-composition model could treat a workspace as a named
+collection of projects, and exported item sets as the sharing boundary:
+
+```xml
+<!-- Workspace.props at the VMR root -->
+<Project>
+  <Workspace Name="arcade" Path="src/arcade" />
+  <Workspace Name="sdk" Path="src/sdk" />
+</Project>
+```
+
+An owning project would export ordinary MSBuild items, optionally grouped by a
+stable name:
+
+```xml
+<ItemGroup>
+  <BuildFiles Include="build/**/*" Export="true" />
+</ItemGroup>
+```
+
+A consumer could reference that exported set using workspace and project
+identity, with the result remaining ordinary MSBuild items:
+
+```xml
+<ItemGroup>
+  <ToolsetFile Include="@(arcade::XliffTasks.BuildFiles)"
+               Destination="Arcade/XliffTasks/" />
+</ItemGroup>
+```
+
+The intended properties of this model are:
+
+- Each workspace retains its own root and project ownership. Composition names
+  workspaces; it does not grant permission to glob through their files.
+- Export references are visible during graph construction and introduce
+  explicit project dependencies. A consumer reads an owner's declared export
+  rather than globbing another project's directory.
+- Exports preserve normal item metadata and can be consumed by existing MSBuild
+  transforms and tasks. Package layout remains separate, though package
+  authoring could reuse exported items.
+- Source exports are available during evaluation. Generated outputs would use
+  a corresponding declared-output export whose producers and outputs are known
+  to graph construction, not discovered by executing a target for its item
+  list.
+
+This is a design direction, not a settled API. Open questions include the
+workspace composition file and discovery rules, stable project/export
+identities, generated-output semantics, visibility across workspaces, and how
+projects whose source files live in another workspace declare that dependency.
+The syntax above is illustrative; the preferred direction is to make references
+read like ordinary item expressions rather than introduce a separate file-group
+language.
+
 ### Standalone genbuild app
 
 - [x] Assemble a framework-dependent app from selected VMR component projects.
@@ -165,10 +226,17 @@ build SDK redist, templates, workloads, the SDK CLI driver, or a runtime. With
 MSBuild's pinned .NET 11 SDK on `PATH`, build from `src/msbuild`:
 
 ```sh
-dotnet msbuild ../../genbuild/genbuild.proj -m:1 -nr:false -bl:{}
+dotnet msbuild -restore ../../genbuild/genbuild.proj -m:1 -nr:false -bl:{}
 ```
 
-`GenBuildBootstrapSdk` and `GenBuildDotNetHost` select explicit build-time paths.
+Components and app projects are `MSBuild` project requests from `genbuild.proj`,
+so `genbuild restore` and `genbuild build` construct them in the root graph.
+Assembly stages the files each component reports through `GetGenBuildPayload`
+rather than globbing component output directories, and the package files each
+component packs through `GetGenBuildPackageFiles` rather than globbing its source
+directories.
+`GenBuildBootstrapSdk` and `GenBuildDotNetHost` select explicit build-time paths
+for SDK data and the remaining nested package builds.
 `GenBuildSkipComponentBuild=true` reassembles already-built components; the default
 builds them from this VMR. The old composite-SDK script is not the entry point.
 Roslyn's compiler tasks reference source-built Utilities, not the cached package:

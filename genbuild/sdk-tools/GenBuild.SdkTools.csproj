@@ -21,8 +21,14 @@
                       ManifestResourceName="Microsoft.NET.Build.Tasks.Strings"
                       GenerateSource="true" />
   </ItemGroup>
-  <Target Name="StageSdkTools" AfterTargets="Build"
-          Condition="'$(GenBuildToolsetDirectory)' != '' and '$(MSBuildHardenedGraph)' != 'true'">
-    <Copy SourceFiles="$(TargetPath);GenBuild.SdkTools.props" DestinationFolder="$(GenBuildToolsetDirectory)" SkipUnchangedFiles="true" />
+  <Target Name="StageSdkTools" AfterTargets="Build" Condition="'$(GenBuildToolsetDirectory)' != ''">
+    <ItemGroup>
+      <_SdkToolFile Include="$(TargetPath);$(MSBuildThisFileDirectory)GenBuild.SdkTools.props" />
+    </ItemGroup>
+    <Copy Condition="'$(MSBuildHardenedGraph)' != 'true'"
+          SourceFiles="@(_SdkToolFile)" DestinationFolder="$(GenBuildToolsetDirectory)" SkipUnchangedFiles="true" />
+    <CopyFiles Condition="'$(MSBuildHardenedGraph)' == 'true'"
+               SourceFiles="@(_SdkToolFile)" DestinationFiles="@(_SdkToolFile->'$(GenBuildToolsetDirectory)%(Filename)%(Extension)')"
+               DeclaredInputs="@(_SdkToolFile)" DeclaredOutputs="@(_SdkToolFile->'$(GenBuildToolsetDirectory)%(Filename)%(Extension)')" />
   </Target>
 </Project>

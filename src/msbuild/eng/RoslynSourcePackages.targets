@@ -1,0 +1,31 @@
+<Project>
+  <!-- Keep the source content, but replace the packages' ambient SourceRoot discovery. -->
+  <ItemGroup>
+    <PackageReference Update="Microsoft.CodeAnalysis.Collections;Microsoft.CodeAnalysis.Contracts;Microsoft.CodeAnalysis.PooledObjects"
+                      ExcludeAssets="build">
+      <_RoslynSourcePackage>true</_RoslynSourcePackage>
+    </PackageReference>
+  </ItemGroup>
+
+  <Target Name="_AddRoslynSourcePackageRoots"
+          BeforeTargets="InitializeSourceControlInformation"
+          Condition="'$(MSBuildHardenedGraph)' == 'true' and '@(PackageReference->WithMetadataValue('_RoslynSourcePackage', 'true'))' != ''">
+    <PropertyGroup>
+      <_RoslynSourcePackageUrl>https://raw.githubusercontent.com/dotnet/dotnet/ddf39a1b4690fbe23aea79c78da67004a5c31094/src/roslyn/src/Dependencies/</_RoslynSourcePackageUrl>
+    </PropertyGroup>
+    <ItemGroup>
+      <_RoslynSourceRootFile Include="@(Compile->WithMetadataValue('NuGetPackageId', 'Microsoft.CodeAnalysis.Collections')->WithMetadataValue('Filename', 'OneOrMany')->WithMetadataValue('Extension', '.cs'))"
+                            SourceLinkUrl="$(_RoslynSourcePackageUrl)Collections/*" Condition="'$(MicrosoftCodeAnalysisCollectionsVersion)' == '5.0.0-1.25277.114'" />
+      <_RoslynSourceRootFile Include="@(Compile->WithMetadataValue('NuGetPackageId', 'Microsoft.CodeAnalysis.Contracts')->WithMetadataValue('Filename', 'Contract')->WithMetadataValue('Extension', '.cs'))"
+                            SourceLinkUrl="$(_RoslynSourcePackageUrl)Contracts/*" Condition="'$(MicrosoftCodeAnalysisContractsVersion)' == '5.0.0-1.25277.114'" />
+      <_RoslynSourceRootFile Include="@(Compile->WithMetadataValue('NuGetPackageId', 'Microsoft.CodeAnalysis.PooledObjects')->WithMetadataValue('Filename', 'PooledStringBuilder')->WithMetadataValue('Extension', '.cs'))"
+                            SourceLinkUrl="$(_RoslynSourcePackageUrl)PooledObjects/*" Condition="'$(MicrosoftCodeAnalysisPooledObjectsVersion)' == '5.0.0-1.25277.114'" />
+    </ItemGroup>
+    <Error Condition="'@(_RoslynSourceRootFile->Count())' != '@(PackageReference->WithMetadataValue('_RoslynSourcePackage', 'true')->Count())'"
+           Text="Each Roslyn source package must have a declared root source and versioned Source Link URL."
+           DeclaredInputs="" DeclaredOutputs="" />
+    <ItemGroup>
+      <SourceRoot Include="@(_RoslynSourceRootFile->'%(RootDir)%(Directory)')" />
+    </ItemGroup>
+  </Target>
+</Project>

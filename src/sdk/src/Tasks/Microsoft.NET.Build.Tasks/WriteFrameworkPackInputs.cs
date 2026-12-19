@@ -341,12 +341,16 @@ public sealed class WriteFrameworkPackInputs : TaskBase, IMultiThreadableTask
 
     private static XElement FactElement(ITaskItem fact)
     {
-        XElement item = new("_FrameworkPackFact", new XAttribute("Include", ProjectCollection.Escape(fact.ItemSpec)));
-        foreach (System.Collections.DictionaryEntry entry in fact.CloneCustomMetadata())
+        string kind = fact.GetMetadata("Kind");
+        string[] fields = kind switch
         {
-            item.Add(new XElement((string)entry.Key, ProjectCollection.Escape((string?)entry.Value ?? "")));
-        }
-        return item;
+            "Lookup" => ["Path"],
+            "Version" => ["ResolvedVersion"],
+            "Context" => ["IsWindows", "TargetingPackRoot", "NetCoreRoot", "NETCoreSdkVersion"],
+            _ => throw new FormatException($"Unknown framework-pack fact kind '{kind}'.")
+        };
+        return new XElement("_FrameworkPackFact", new XAttribute("Include", ProjectCollection.Escape(fact.ItemSpec)),
+            new XElement("Kind", kind), fields.Select(name => new XElement(name, ProjectCollection.Escape(fact.GetMetadata(name)))));
     }
 
     private static void AddFact(List<ITaskItem> facts, ITaskItem fact)

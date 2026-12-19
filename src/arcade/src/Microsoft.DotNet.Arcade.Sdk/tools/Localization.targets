@@ -11,7 +11,7 @@
       It is only intended to automatically run update during dev cycle. However, it will fail the build on CI if the XLF file is not updated.
       XLF file should be checked in and loc team will update the XLF it with translated version.
     -->
-    <UpdateXlfOnBuild Condition="'$(ContinuousIntegrationBuild)' != 'true'">true</UpdateXlfOnBuild>
+    <UpdateXlfOnBuild Condition="'$(ContinuousIntegrationBuild)' != 'true' and '$(MSBuildHardenedGraph)' != 'true'">true</UpdateXlfOnBuild>
 
     <!--
       Use Satellite assembly generation task from Microsoft.NET.Sdk even when building with
@@ -23,9 +23,17 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.DotNet.XliffTasks" Version="$(MicrosoftDotNetXliffTasksVersion)" PrivateAssets="all" IsImplicitlyDefined="true"
-      Condition="'$(UsingToolXliff)' == 'true' and '$(IsShippingAssembly)' == 'true'" />
+      Condition="'$(UsingToolXliff)' == 'true' and '$(IsShippingAssembly)' == 'true' and '$(ArcadeXliffTasksRoot)' == ''" />
   </ItemGroup>
 
+  <PropertyGroup Condition="'$(UsingToolXliff)' == 'true' and '$(IsShippingAssembly)' == 'true' and '$(ArcadeXliffTasksRoot)' != ''">
+    <_ArcadeXliffBuildDirectory Condition="'$(IsCrossTargetingBuild)' != 'true'">$([MSBuild]::NormalizeDirectory('$(ArcadeXliffTasksRoot)', 'build'))</_ArcadeXliffBuildDirectory>
+    <_ArcadeXliffBuildDirectory Condition="'$(IsCrossTargetingBuild)' == 'true'">$([MSBuild]::NormalizeDirectory('$(ArcadeXliffTasksRoot)', 'buildCrossTargeting'))</_ArcadeXliffBuildDirectory>
+  </PropertyGroup>
+  <ImportGroup Condition="'$(_ArcadeXliffBuildDirectory)' != ''">
+    <Import Project="$(_ArcadeXliffBuildDirectory)Microsoft.DotNet.XliffTasks.props" />
+    <Import Project="$(_ArcadeXliffBuildDirectory)Microsoft.DotNet.XliffTasks.targets" />
+  </ImportGroup>
 
   <!-- TemplateLocalizer for localizing 'dotnet new' templates -->
   <PropertyGroup Condition="'$(UsingToolTemplateLocalizer)' == 'true' and '$(DotNetBuildSourceOnly)' != 'true'">

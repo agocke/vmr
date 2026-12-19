@@ -46,6 +46,65 @@ public sealed class ResolveReferencePaths_Tests(ITestOutputHelper output)
     }
 
     [Theory]
+    [InlineData("true", 4)]
+    [InlineData("false", 0)]
+    public void CopiesDeclaredProjectSatellitesAndDocumentation(string copy, int copyCount)
+    {
+        using TestEnvironment env = TestEnvironment.Create(output);
+        string root = env.CreateFolder().Path;
+        TaskItem reference = new("with%3bseparator/Library.dll");
+        reference.SetMetadata("Private", copy);
+        reference.SetMetadata("XmlDocumentationFile", "with%3bseparator/Library.xml");
+        reference.SetMetadata("SatelliteAssemblyFiles",
+            "with%3bseparator/fr/Library.resources.dll;with%3bseparator/ja/Library.resources.dll");
+        ResolveReferencePaths task = CreateTask(root, reference);
+
+        task.Execute().ShouldBeTrue();
+
+        string directory = Path.Combine(root, "with;separator");
+        string assembly = Path.Combine(directory, "Library.dll");
+        task.ResolvedFiles.ShouldHaveSingleItem().ItemSpec.ShouldBe(assembly);
+        task.RelatedFiles.ShouldHaveSingleItem().ItemSpec.ShouldBe(Path.Combine(directory, "Library.xml"));
+        task.SatelliteFiles.Length.ShouldBe(2);
+        for (int i = 0; i < task.SatelliteFiles.Length; i++)
+        {
+            string culture = i == 0 ? "fr" : "ja";
+            ITaskItem satellite = task.SatelliteFiles[i];
+            satellite.ItemSpec.ShouldBe(Path.Combine(directory, culture, "Library.resources.dll"));
+            satellite.GetMetadata("DestinationSubDirectory").ShouldBe(culture + Path.DirectorySeparatorChar);
+            satellite.GetMetadata("OriginalItemSpec").ShouldBe(assembly);
+        }
+        task.CopyLocalFiles.Length.ShouldBe(copyCount);
+        if (copyCount > 0)
+        {
+            ITaskItem[] expected = [task.ResolvedFiles[0], task.RelatedFiles[0], .. task.SatelliteFiles];
+            task.CopyLocalFiles.ShouldBe(expected);
+        }
+        Directory.Exists(directory).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false, ".xml")]
+    [InlineData(true, ".pdb")]
+    public void HonorsConsumerFiltersForReferenceArtifacts(bool findRelatedFiles, string allowedExtension)
+    {
+        using TestEnvironment env = TestEnvironment.Create(output);
+        TaskItem reference = new("Library.dll");
+        reference.SetMetadata("XmlDocumentationFile", "Library.xml");
+        reference.SetMetadata("SatelliteAssemblyFiles", "fr/Library.resources.dll");
+        ResolveReferencePaths task = CreateTask(env.CreateFolder().Path, reference);
+        task.FindRelatedFiles = findRelatedFiles;
+        task.FindSatellites = false;
+        task.AllowedRelatedFileExtensions = [allowedExtension];
+
+        task.Execute().ShouldBeTrue();
+
+        task.CopyLocalFiles.ShouldHaveSingleItem().ShouldBe(task.ResolvedFiles.ShouldHaveSingleItem());
+        task.RelatedFiles.ShouldBeEmpty();
+        task.SatelliteFiles.ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData("%3B")]
     [InlineData("%24(Value)")]
     [InlineData("%25")]

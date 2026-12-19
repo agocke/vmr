@@ -36,6 +36,7 @@
 
   <PropertyGroup>
     <Nullable>enable</Nullable>
+    <RepoRoot Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(RepoRoot)' == ''">$(MSBuildThisFileDirectory)</RepoRoot>
   </PropertyGroup>
 
   <Import Project="Sdk.props" Sdk="Microsoft.DotNet.Arcade.Sdk" />

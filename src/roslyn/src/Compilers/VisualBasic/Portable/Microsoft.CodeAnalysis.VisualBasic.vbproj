@@ -5,7 +5,7 @@
     <OutputType>Library</OutputType>
     <TargetFrameworks>$(NetRoslynSourceBuild);netstandard2.0</TargetFrameworks>
     <NoWarn>$(NoWarn);42014</NoWarn>
-    <CodeAnalysisRuleSet>..\BasicCodeAnalysisRules.ruleset</CodeAnalysisRuleSet>
+    <CodeAnalysisRuleSet Condition="'$(MSBuildHardenedGraph)' != 'true'">..\BasicCodeAnalysisRules.ruleset</CodeAnalysisRuleSet>
     <GenerateMicrosoftCodeAnalysisCommitHashAttribute>true</GenerateMicrosoftCodeAnalysisCommitHashAttribute>
     <RootNamespace></RootNamespace>
     <ApplyNgenOptimization Condition="'$(TargetFramework)' == 'netstandard2.0'">full</ApplyNgenOptimization>
@@ -21,6 +21,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Update="VBResources.resx" GenerateSource="true" Namespace="Microsoft.CodeAnalysis.VisualBasic" />
+    <EditorConfigFiles Include="..\BasicCodeAnalysisRules.globalconfig" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Symbols\EmbeddedSymbols\Embedded.vb" />

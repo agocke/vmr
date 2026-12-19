@@ -47,6 +47,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
   <Target Name="TestNuGetAcquisitionInputs">
     <PropertyGroup>
       <_NuGetAcquisitionRoot>$([MSBuild]::NormalizeDirectory('$(_TestDirectory)', 'nuget-acquisition-inputs'))</_NuGetAcquisitionRoot>
+      <_AcquiredFrameworkPackCatalog>$(_NuGetAcquisitionRoot)obj/genbuild/sdk-bindings/framework-pack-resources/inputs.g.props</_AcquiredFrameworkPackCatalog>
     </PropertyGroup>
     <MakeDir Directories="$(_NuGetAcquisitionRoot)Library" />
     <WriteLinesToFile File="$(_NuGetAcquisitionRoot)Directory.Build.props" Lines="&lt;Project /&gt;" Overwrite="true" />
@@ -55,9 +56,18 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <Copy SourceFiles="$(MSBuildThisFileDirectory)NuGetAcquisitionInputs.proj;$(MSBuildThisFileDirectory)NuGetAcquisitionInputs.csproj"
           DestinationFiles="$(_NuGetAcquisitionRoot)Root.proj;$(_NuGetAcquisitionRoot)Library/Library.csproj" />
     <Exec Command="$(_App) restore &quot;$(_NuGetAcquisitionRoot)Root.proj&quot; -p:RestoreUseStaticGraphEvaluation=true -bl:&quot;$(_NuGetAcquisitionRoot)restore.binlog&quot;" />
-    <Delete Files="$(_NuGetAcquisitionRoot)Library/obj/nugetinputs/Library.csproj.g.props;$(_NuGetAcquisitionRoot)Library/obj/frameworkpackinputs/Library.csproj.g.props;$(_NuGetAcquisitionRoot)Library/obj/apicompatinputs/Library.csproj.g.props;$(_NuGetAcquisitionRoot)obj/genbuild/sdk-bindings/framework-pack-resources/inputs.g.props;$(_NuGetAcquisitionRoot)obj/genbuild/sdk-bindings/framework-pack-resources/platform-sdk-display-names.g.props" />
+    <GetFileHash Files="$(_AcquiredFrameworkPackCatalog)">
+      <Output TaskParameter="Hash" PropertyName="_FirstFrameworkPackCatalogHash" />
+    </GetFileHash>
+    <Exec Command="$(_App) restore &quot;$(_NuGetAcquisitionRoot)Root.proj&quot; -p:RestoreUseStaticGraphEvaluation=true -bl:&quot;$(_NuGetAcquisitionRoot)repeat.binlog&quot;" />
+    <GetFileHash Files="$(_AcquiredFrameworkPackCatalog)">
+      <Output TaskParameter="Hash" PropertyName="_RepeatFrameworkPackCatalogHash" />
+    </GetFileHash>
+    <Error Condition="'$(_FirstFrameworkPackCatalogHash)' != '$(_RepeatFrameworkPackCatalogHash)'"
+           Text="Unchanged Restore inputs must produce a byte-identical framework-pack catalog." />
+    <Delete Files="$(_NuGetAcquisitionRoot)Library/obj/nugetinputs/Library.csproj.g.props;$(_NuGetAcquisitionRoot)Library/obj/frameworkpackinputs/Library.csproj.g.props;$(_NuGetAcquisitionRoot)Library/obj/apicompatinputs/Library.csproj.g.props;$(_AcquiredFrameworkPackCatalog);$(_NuGetAcquisitionRoot)obj/genbuild/sdk-bindings/framework-pack-resources/platform-sdk-display-names.g.props" />
     <Exec Command="$(_App) restore &quot;$(_NuGetAcquisitionRoot)Root.proj&quot; -p:MSBuildRestoreGraphInputs=false -bl:&quot;$(_NuGetAcquisitionRoot)ordinary.binlog&quot;" />
-    <Error Condition="Exists('$(_NuGetAcquisitionRoot)Library/obj/nugetinputs/Library.csproj.g.props') Or Exists('$(_NuGetAcquisitionRoot)Library/obj/frameworkpackinputs/Library.csproj.g.props') Or Exists('$(_NuGetAcquisitionRoot)Library/obj/apicompatinputs/Library.csproj.g.props') Or Exists('$(_NuGetAcquisitionRoot)obj/genbuild/sdk-bindings/framework-pack-resources/inputs.g.props') Or Exists('$(_NuGetAcquisitionRoot)obj/genbuild/sdk-bindings/framework-pack-resources/platform-sdk-display-names.g.props')"
+    <Error Condition="Exists('$(_NuGetAcquisitionRoot)Library/obj/nugetinputs/Library.csproj.g.props') Or Exists('$(_NuGetAcquisitionRoot)Library/obj/frameworkpackinputs/Library.csproj.g.props') Or Exists('$(_NuGetAcquisitionRoot)Library/obj/apicompatinputs/Library.csproj.g.props') Or Exists('$(_AcquiredFrameworkPackCatalog)') Or Exists('$(_NuGetAcquisitionRoot)obj/genbuild/sdk-bindings/framework-pack-resources/platform-sdk-display-names.g.props')"
            Text="Ordinary Restore must not publish prototype acquisition facts merely because the processor assembly is bound." />
     <Exec Command="$(_App) restore &quot;$(_NuGetAcquisitionRoot)Root.proj&quot; -bl:&quot;$(_NuGetAcquisitionRoot)up-to-date.binlog&quot;" />
     <WriteLinesToFile File="$(_NuGetAcquisitionRoot)Library/CompatibilitySuppressions.xml" Lines="&lt;Suppressions /&gt;" Overwrite="true" />

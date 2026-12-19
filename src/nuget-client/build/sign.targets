@@ -2,6 +2,9 @@
   <PropertyGroup>
     <SignAssembly>true</SignAssembly>
     <SignWithTestKey Condition="'$(TestProject)' == 'true'">true</SignWithTestKey>
+    <_NuGetSigningKeyDirectory>$([System.IO.Path]::Combine($(MSBuildThisFileDirectory), '..', 'keys'))</_NuGetSigningKeyDirectory>
+    <!-- The preserved compilation context must not record a checkout-specific signing-key path. -->
+    <_NuGetSigningKeyDirectory Condition="'$(MSBuildHardenedGraph)' == 'true'">$([System.IO.Path]::GetRelativePath('$(MSBuildProjectDirectory)', '$(_NuGetSigningKeyDirectory)'))</_NuGetSigningKeyDirectory>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(TestProject)' != 'true' And '$(SignWithTestKey)' != 'true'">
@@ -11,18 +14,18 @@
 
   <!-- Use Test SNK by default for all test projects -->
   <PropertyGroup Condition="'$(SignWithTestKey)' == 'true'">
-    <AssemblyOriginatorKeyFile>$([System.IO.Path]::Combine($(MSBuildThisFileDirectory), '..', 'keys', 'Test.snk'))</AssemblyOriginatorKeyFile>
+    <AssemblyOriginatorKeyFile>$([System.IO.Path]::Combine('$(_NuGetSigningKeyDirectory)', 'Test.snk'))</AssemblyOriginatorKeyFile>
   </PropertyGroup>
 
   <!-- Use NuGet SNK by default for all projects -->
   <PropertyGroup Condition="'$(SignWithNuGetKey)' == 'true'">
-    <AssemblyOriginatorKeyFile>$([System.IO.Path]::Combine($(MSBuildThisFileDirectory), '..', 'keys', 'NuGetKey.snk'))</AssemblyOriginatorKeyFile>
+    <AssemblyOriginatorKeyFile>$([System.IO.Path]::Combine('$(_NuGetSigningKeyDirectory)', 'NuGetKey.snk'))</AssemblyOriginatorKeyFile>
     <StrongNameCert>67</StrongNameCert>
   </PropertyGroup>
 
   <!-- Use MSFT SNK for all NuGet.Core projects and since we do not own MSFT SNK we can only delay sign the assemblies. -->
   <PropertyGroup Condition="'$(SignWithMicrosoftKey)' == 'true'">
-    <AssemblyOriginatorKeyFile>$([System.IO.Path]::Combine($(MSBuildThisFileDirectory), '..', 'keys', '35MSSharedLib1024.snk'))</AssemblyOriginatorKeyFile>
+    <AssemblyOriginatorKeyFile>$([System.IO.Path]::Combine('$(_NuGetSigningKeyDirectory)', '35MSSharedLib1024.snk'))</AssemblyOriginatorKeyFile>
     <StrongNameCert>MsSharedLib72</StrongNameCert>
   </PropertyGroup>
 

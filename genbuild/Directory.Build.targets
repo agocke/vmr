@@ -4,6 +4,13 @@
     <ArcadeSdkBuildTasksAssembly Condition="'$(ArcadeSdkBuildTasksAssembly)' == ''">$(GenBuildArcadeArtifactsDirectory)sdk/bin/$(Configuration)/net11.0/Microsoft.DotNet.Arcade.Sdk.dll</ArcadeSdkBuildTasksAssembly>
   </PropertyGroup>
 
+  <ItemGroup Condition="'$(GenBuildToolsetDirectory)' != ''">
+    <!-- ToolHost owns its output path and does not use the consumer's build inputs. -->
+    <ProjectReference Update="../tool-host/GenBuild.ToolHost.csproj">
+      <GlobalPropertiesToRemove>%(GlobalPropertiesToRemove);OutputPath;ArcadeSdkBuildTasksAssembly;GenBuildMSBuildFrameworkAssembly;GenBuildMSBuildUtilitiesAssembly;GenBuildMSBuildArtifactsDirectory;GenBuildRoslynArtifactsDirectory;GenBuildSdkArtifactsDirectory;GenBuildTaskPackageVersion</GlobalPropertiesToRemove>
+    </ProjectReference>
+  </ItemGroup>
+
   <UsingTask TaskName="Microsoft.DotNet.Arcade.Sdk.GenerateResxSource"
              AssemblyFile="$(ArcadeSdkBuildTasksAssembly)"
              Runtime="NET" Architecture="*"

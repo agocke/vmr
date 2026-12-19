@@ -290,6 +290,8 @@
   </Target>
 
   <!-- Import parent targets -->
+  <Import Project="..\eng\RoslynSourcePackages.targets"
+          Condition="'$(MSBuildRestoreGraphInputs)' == 'true' or '$(MSBuildHardenedGraph)' == 'true'" />
   <Import Project="..\Directory.Build.targets"/>
 
 </Project>
