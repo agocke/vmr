@@ -45,7 +45,7 @@ public sealed class UpdateXlf : XlfTask
             {
                 Directory.CreateDirectory(taskEnvironment.GetExecutionDirectory(
                     Path.GetDirectoryName(taskEnvironment.GetAbsolutePath(xlfPath))));
-                xlfDocument.Save(new FileInfo(taskEnvironment.GetOutputPath(xlfPath)));
+                xlfDocument.Save(taskEnvironment.GetOutputPath(xlfPath).Value);
             });
     }
 }

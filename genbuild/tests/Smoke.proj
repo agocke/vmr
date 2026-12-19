@@ -3,6 +3,7 @@
     <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
     <GenBuildApp Condition="'$(GenBuildApp)' == ''">$(MSBuildThisFileDirectory)../../artifacts/bin/genbuild/$(Configuration)/genbuild.dll</GenBuildApp>
     <GenBuildTestHost Condition="'$(GenBuildTestHost)' == ''">$(DOTNET_HOST_PATH)</GenBuildTestHost>
+    <GenBuildRoslynArtifactsDirectory Condition="'$(GenBuildRoslynArtifactsDirectory)' == ''">$(MSBuildThisFileDirectory)../../src/roslyn/artifacts/</GenBuildRoslynArtifactsDirectory>
     <_TestDirectory>$(MSBuildThisFileDirectory)../../artifacts/obj/genbuild-smoke/$([System.Guid]::NewGuid())/with spaces/</_TestDirectory>
     <_App>&quot;$(GenBuildTestHost)&quot; &quot;$(GenBuildApp)&quot;</_App>
     <_App Condition="'$(OS)' != 'Windows_NT'">env DOTNET_HOST_PATH=&quot;$(GenBuildTestHost)&quot; $(_App)</_App>
@@ -1566,7 +1567,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <PropertyGroup>
       <_RejectedExplicitLog>@(_RejectedExplicitOutput)</_RejectedExplicitLog>
     </PropertyGroup>
-    <Error Condition="!$(_RejectedExplicitLog.Contains('MSB3671')) or !$(_RejectedExplicitLog.Contains('MSB4286'))"
+    <Error Condition="!$(_RejectedExplicitLog.Contains('MSB3671')) or !$(_RejectedExplicitLog.Contains('MSB4294'))"
            Text="Explicit-reference failures must diagnose assembly names and missing declared inputs." />
     <Error Condition="'%(_RejectedExplicitExit.Identity)' == '0' or
                       Exists('$(_ExplicitRoot)%(_RejectedExplicitReference.Identity).ninja') or Exists('$(_ExplicitRoot)%(_RejectedExplicitReference.Identity).ninja.actions')"
@@ -3164,7 +3165,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
       <Output TaskParameter="ExitCode" ItemName="_NativeManifestFailureExitCode" />
     </Exec>
     <Error Condition="'%(_NativeManifestFailureExitCode.Identity)' == '0'" Text="Requested native-manifest discovery remains unsupported and must fail explicitly." />
-    <Error Condition="!$([System.IO.File]::ReadAllText('$(_NativeManifestRoot)%(_NativeManifestFailure.Identity).log').Contains('MSB4287')) or Exists('$(_NativeManifestRoot)%(_NativeManifestFailure.Identity).ninja') or Exists('$(_NativeManifestRoot)%(_NativeManifestFailure.Identity).ninja.actions') or Exists('$(_NativeManifestRoot)%(_NativeManifestFailure.Identity).txt')"
+    <Error Condition="!$([System.IO.File]::ReadAllText('$(_NativeManifestRoot)%(_NativeManifestFailure.Identity).log').Contains('MSB4295')) or Exists('$(_NativeManifestRoot)%(_NativeManifestFailure.Identity).ninja') or Exists('$(_NativeManifestRoot)%(_NativeManifestFailure.Identity).ninja.actions') or Exists('$(_NativeManifestRoot)%(_NativeManifestFailure.Identity).txt')"
            Text="Requested native-manifest discovery must fail without partial graphs or content." />
   </Target>
   <Target Name="TestCleanup">
@@ -4376,7 +4377,8 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
   <Target Name="TestRoslynAnalyzerConfigPackage">
     <PropertyGroup>
       <_AnalyzerConfigRoot>$(_TestDirectory)roslyn-analyzer-config/</_AnalyzerConfigRoot>
-      <_AnalyzerConfigGenerator>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '../../src/roslyn/artifacts/bin/GenerateDocumentationAndConfigFiles/$(Configuration)/net10.0/GenerateDocumentationAndConfigFiles.dll'))</_AnalyzerConfigGenerator>
+      <_AnalyzerConfigRoslynBin>$([MSBuild]::NormalizeDirectory('$(GenBuildRoslynArtifactsDirectory)', 'bin'))</_AnalyzerConfigRoslynBin>
+      <_AnalyzerConfigGenerator>$(_AnalyzerConfigRoslynBin)GenerateDocumentationAndConfigFiles/$(Configuration)/net10.0/GenerateDocumentationAndConfigFiles.dll</_AnalyzerConfigGenerator>
       <_AnalyzerConfigBin>$(_AnalyzerConfigRoot)bin</_AnalyzerConfigBin>
       <_AnalyzerConfigAssembly>$(_AnalyzerConfigBin)/$(AnalyzerConfigAssembly)/$(Configuration)/netstandard2.0/</_AnalyzerConfigAssembly>
       <_AnalyzerConfigPrefix>$(AnalyzerConfigPackage.Replace('.', ''))</_AnalyzerConfigPrefix>
@@ -4386,8 +4388,8 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <MakeDir Directories="$(_AnalyzerConfigRoot)" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)RoslynAnalyzerConfig.proj" DestinationFolder="$(_AnalyzerConfigRoot)" />
     <ItemGroup>
-      <_AnalyzerConfigInput Include="$(MSBuildThisFileDirectory)../../src/roslyn/artifacts/bin/$(AnalyzerConfigAssembly)/$(Configuration)/netstandard2.0/*.dll" />
-      <_AnalyzerConfigInput Include="$(MSBuildThisFileDirectory)../../src/roslyn/artifacts/bin/Microsoft.CodeAnalysis.BannedApiAnalyzers/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.BannedApiAnalyzers.dll"
+      <_AnalyzerConfigInput Include="$(_AnalyzerConfigRoslynBin)$(AnalyzerConfigAssembly)/$(Configuration)/netstandard2.0/*.dll" />
+      <_AnalyzerConfigInput Include="$(_AnalyzerConfigRoslynBin)Microsoft.CodeAnalysis.BannedApiAnalyzers/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.BannedApiAnalyzers.dll"
                             Condition="'$(AnalyzerConfigPackage)' == 'Microsoft.CodeAnalysis.BannedApiAnalyzers'" />
     </ItemGroup>
     <Error Condition="'@(_AnalyzerConfigInput)' == ''" Text="Build the $(AnalyzerConfigAssembly) prototype test component first." />

@@ -26,7 +26,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(_XliffSource)**/*.cs" Exclude="$(_XliffSource)MSBuildDeclaredIOTaskAttribute.cs;$(_XliffSource)obj/**/*.cs;$(_XliffSource)bin/**/*.cs" />
-    <Compile Include="$(_XliffSource)../Common/Internal/AbsolutePathExtensions.cs" />
     <Reference Include="$(_MSBuildFrameworkAssembly)" Private="false" />
     <Reference Include="$(_MSBuildUtilitiesAssembly)" Private="false" />
     <EmbeddedResource Include="$(_XliffSource)Model/*.xsd" LogicalName="XliffTasks.Model.%(Filename)%(Extension)" />

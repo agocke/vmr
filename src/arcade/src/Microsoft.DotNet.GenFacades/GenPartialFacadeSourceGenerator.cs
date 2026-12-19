@@ -162,7 +162,7 @@ public class GenPartialFacadeSourceGenerator
                         yield return GetTypeName(typeDefination.Namespace, typeDefination.Name, reader);
                     }
                 }
-                
+
                 if (includeTypeForwards)
                 {
                     // Enumerating typeforwards

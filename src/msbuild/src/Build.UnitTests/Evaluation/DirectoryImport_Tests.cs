@@ -83,14 +83,14 @@ public sealed class DirectoryImport_Tests
         InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(() =>
             resolver.Resolve(start, "Directory.Build.props", returnFile: true, MockElementLocation.Instance));
 
-        exception.ErrorCode.ShouldBe("MSB4286");
+        exception.ErrorCode.ShouldBe("MSB4294");
     }
 
     [Theory]
-    [InlineData("relative", "MSB4286")]
-    [InlineData("outside", "MSB4290")]
-    [InlineData("sibling-prefix", "MSB4290")]
-    [InlineData("parent-traversal", "MSB4290")]
+    [InlineData("relative", "MSB4294")]
+    [InlineData("outside", "MSB4298")]
+    [InlineData("sibling-prefix", "MSB4298")]
+    [InlineData("parent-traversal", "MSB4298")]
     public void ResolveRejectsRelativeAndEscapingStarts(string scenario, string errorCode)
     {
         using TestEnvironment environment = TestEnvironment.Create();
@@ -126,7 +126,7 @@ public sealed class DirectoryImport_Tests
         InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(() =>
             resolver.Resolve(root, "custom.props", returnFile: true, MockElementLocation.Instance));
 
-        exception.ErrorCode.ShouldBe("MSB4287");
+        exception.ErrorCode.ShouldBe("MSB4295");
     }
 
 #if NET
@@ -148,11 +148,11 @@ public sealed class DirectoryImport_Tests
         {
             InvalidProjectFileException directoryException = Should.Throw<InvalidProjectFileException>(() =>
                 resolver.Resolve(linkedDirectory, "Directory.Build.props", returnFile, MockElementLocation.Instance));
-            directoryException.ErrorCode.ShouldBe("MSB4290");
+            directoryException.ErrorCode.ShouldBe("MSB4298");
 
             InvalidProjectFileException fileException = Should.Throw<InvalidProjectFileException>(() =>
                 resolver.Resolve(root, "Directory.Build.props", returnFile, MockElementLocation.Instance));
-            fileException.ErrorCode.ShouldBe("MSB4290");
+            fileException.ErrorCode.ShouldBe("MSB4298");
         }
     }
 #endif
@@ -226,7 +226,7 @@ public sealed class DirectoryImport_Tests
         InvalidProjectFileException exception = Should.Throw<InvalidProjectFileException>(() =>
             new Project(files.ProjectFile, properties, toolsVersion: null, collection));
 
-        exception.ErrorCode.ShouldBe("MSB4286");
+        exception.ErrorCode.ShouldBe("MSB4294");
     }
 
     [Theory]

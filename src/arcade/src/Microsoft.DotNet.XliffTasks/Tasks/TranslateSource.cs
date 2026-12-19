@@ -42,7 +42,7 @@ public sealed partial class TranslateSource : XlfTask
 
         Directory.CreateDirectory(TaskEnvironment.GetExecutionDirectory(
             Path.GetDirectoryName(TaskEnvironment.GetAbsolutePath(translatedFullPath))));
-        translated.Save(new FileInfo(TaskEnvironment.GetOutputPath(translatedFullPath)));
+        translated.Save(TaskEnvironment.GetOutputPath(translatedFullPath).Value);
     }
 }
 #endif

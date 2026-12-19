@@ -112,7 +112,7 @@ public abstract partial class XlfTask
             };
         }
 
-        document.Load(new FileInfo(inputPath));
+        document.Load(inputPath);
         return document;
     }
 
@@ -126,7 +126,7 @@ public abstract partial class XlfTask
 
         if (File.Exists(inputPath))
         {
-            document.Load(new FileInfo(inputPath));
+            document.Load(inputPath);
         }
         else if (createIfNonExistent)
         {

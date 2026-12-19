@@ -34,7 +34,6 @@
     <InternalsVisibleTo Include="Microsoft.DotNet.Arcade.Sdk.Tests" />
     <Compile Include="$(_ArcadeSource)Microsoft.DotNet.Arcade.Sdk/src/*.cs"
              Exclude="$(_ArcadeSource)Microsoft.DotNet.Arcade.Sdk/src/MSBuildDeclaredIOTaskAttribute.cs" />
-    <Compile Include="$(_ArcadeSource)Common/Tasks/ExecWithRetries.cs;$(_ArcadeSource)Common/Internal/AbsolutePathExtensions.cs" />
     <Reference Include="$(_Engine)Microsoft.Build.dll" Private="false" />
     <Reference Include="$(_MSBuildFrameworkAssembly)" Private="false" />
     <Reference Include="$(_MSBuildUtilitiesAssembly)" Private="false" />

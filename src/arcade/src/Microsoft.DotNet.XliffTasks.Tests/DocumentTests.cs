@@ -25,7 +25,7 @@ public class DocumentTests
             }
 
             var document = new WriteOnlyDocument { Encoding = new UTF8Encoding(false) };
-            document.Save(new FileInfo(path));
+            document.Save(path);
 
             Assert.Equal("translated content", File.ReadAllText(path));
             Assert.Equal(path, Assert.Single(Directory.GetFiles(directory.FullName)));

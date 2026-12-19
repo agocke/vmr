@@ -34,7 +34,7 @@ public sealed class SortXlf : XlfTask
 
                 try
                 {
-                    xlfDocument = XlfTask.LoadXlfDocument(xlfPath);
+                    xlfDocument = XlfTask.LoadXlfDocument(TaskEnvironment.GetAbsolutePath(xlfPath));
                 }
                 catch (FileNotFoundException)
                 {

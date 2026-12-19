@@ -202,6 +202,13 @@ its objects, cache and logs in `obj/genbuild/Out`. If the installed BuildXL
 does not deploy its eBPF sandbox runner, add `/enableLinuxEBPFSandbox-` to use
 its interposing sandbox. Additional arguments are forwarded to MSBuild.
 
+For runtime builds, pass `-p:RestoreUseStaticGraphEvaluation=false` and
+`-p:UpdateXlfOnBuild=false` to both `restore` and `build`. The first selects
+target-based acquisition; the second keeps checked-in XLIFF inputs read-only.
+For the managed-libraries profile on `release/11.0.1xx`, also pass
+`-p:RunAnalyzers=false` in both phases to avoid the release branch's optional
+build analyzer packages, whose targets are not supported in hardened graphs.
+
 `build <project> --backend ninja` instead generates `obj/genbuild/build.ninja`,
 executed with `ninja -C path -f obj/genbuild/build.ninja`. To choose another
 graph path, pass `-p:MSBuildEmitActionGraph=/absolute/path/<name>`; a `.dsc`

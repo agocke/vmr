@@ -34,8 +34,6 @@ public class ChooseBestP2PTargetFrameworkTask : BuildTask
 
     public bool OmitIncompatibleProjectReferences { get; set; }
 
-    public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
-
     /// <summary>
     /// The project references for property lookup.
     /// </summary>
@@ -54,7 +52,7 @@ public class ChooseBestP2PTargetFrameworkTask : BuildTask
             CurrentProjectTargetFramework!,
             CurrentProjectTargetPlatform,
             OmitIncompatibleProjectReferences,
-            () => TargetFrameworkResolver.CreateOrGet(TaskEnvironment.GetAbsolutePath(RuntimeGraph!)),
+            () => TargetFrameworkResolver.CreateOrGet(RuntimeGraph!),
             Log,
             out var assignedProjects);
         AssignedProjects = assignedProjects;

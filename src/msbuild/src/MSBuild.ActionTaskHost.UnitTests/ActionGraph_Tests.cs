@@ -429,7 +429,7 @@ public sealed class ActionGraph_Tests(ITestOutputHelper output)
         }
         arguments += " -p:MSBuildActionEnvironment=TMPDIR";
         Generate(project, graph, out string log, arguments, new() { ["TMPDIR"] = directory }).ShouldBeFalse(log);
-        log.ShouldContain("MSB4286");
+        log.ShouldContain("MSB4294");
         File.Exists(graph).ShouldBeFalse();
     }
 
@@ -542,7 +542,7 @@ public sealed class ActionGraph_Tests(ITestOutputHelper output)
 
         Generate(project, config, out string log, arguments, new() { ["TMPDIR"] = directory }).ShouldBeFalse(log);
 
-        log.ShouldContain("MSB4286");
+        log.ShouldContain("MSB4294");
         log.ShouldContain("BuildXL monitors action file access itself");
         File.Exists(config).ShouldBeFalse();
         Directory.Exists(config + ".actions").ShouldBeFalse();
@@ -2355,8 +2355,8 @@ public sealed class ActionGraph_Tests(ITestOutputHelper output)
     [UnixOnlyTheory]
     [InlineData("$(Parts.Split('.')[3])", "MSB4184")]
     [InlineData("$(Parts.Split('.')[-1])", "MSB4184")]
-    [InlineData("$(Parts.Split('.').SetValue('changed', 0))", "MSB4287")]
-    [InlineData("$(Parts.Split('.').Clone())", "MSB4287")]
+    [InlineData("$(Parts.Split('.').SetValue('changed', 0))", "MSB4295")]
+    [InlineData("$(Parts.Split('.').Clone())", "MSB4295")]
     public void RejectsInvalidArrayIndicesAndUnapprovedArrayMethods(string expression, string errorCode)
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
@@ -2595,7 +2595,7 @@ public sealed class ActionGraph_Tests(ITestOutputHelper output)
     [InlineData("TaskParameter", "UnknownOutput", "UnknownOutput")]
     [InlineData("ContinueOnError", "true", "ContinueOnError")]
     [InlineData("MSBuildRuntime", "CurrentRuntime", "task hosting")]
-    [InlineData("MissingProjects", "", "MSB4286")]
+    [InlineData("MissingProjects", "", "MSB4294")]
     public void UnsupportedOrInvalidMSBuildDoesNotPublishActions(string parameter, string value, string expected)
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
@@ -2691,7 +2691,7 @@ public sealed class ActionGraph_Tests(ITestOutputHelper output)
         log.ShouldContain(invalid == "Importance" ? "invalid-message-importance" : $"a missing '{invalid}' parameter");
         if (invalid != "Importance")
         {
-            log.ShouldContain("MSB4286");
+            log.ShouldContain("MSB4294");
         }
         File.Exists(graph).ShouldBeFalse();
         Directory.Exists(graph + ".actions").ShouldBeFalse();
@@ -2808,9 +2808,9 @@ public sealed class ActionGraph_Tests(ITestOutputHelper output)
 
     [UnixOnlyTheory]
     [InlineData("", "MSB4021")]
-    [InlineData("WarnAndContinue", "MSB4286")]
-    [InlineData("ErrorAndContinue", "MSB4286")]
-    [InlineData("invalid", "MSB4286")]
+    [InlineData("WarnAndContinue", "MSB4294")]
+    [InlineData("ErrorAndContinue", "MSB4294")]
+    [InlineData("invalid", "MSB4294")]
     public void RejectsNonFailFastOrInvalidContinueOnError(string continueOnError, string diagnosticCode)
     {
         using TestEnvironment env = TestEnvironment.Create(_output);
@@ -2894,7 +2894,7 @@ public sealed class ActionGraph_Tests(ITestOutputHelper output)
             out bool success, outputHelper: _output);
 
         success.ShouldBeFalse();
-        log.ShouldContain("MSB4286");
+        log.ShouldContain("MSB4294");
         File.Exists(Path.Combine(directory, "first.txt")).ShouldBeFalse();
         File.Exists(Path.Combine(directory, "second.txt")).ShouldBeFalse();
         File.Exists(Path.Combine(directory, "forbidden.txt")).ShouldBeFalse();

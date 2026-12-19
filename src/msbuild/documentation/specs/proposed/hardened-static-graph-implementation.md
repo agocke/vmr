@@ -1134,7 +1134,7 @@ output. Genbuild declares the hosted tool's CodeDOM dependency. Compile and
 clean items are published statically; F# retains `CompileBefore`. Ordinary invocation keeps
 its task-output items and does not pass the prototype-only declaration parameters.
 The focused regression imports the staged actual Arcade target. It reproduces
-the previous `MSB4286`, then checks C# and VB source bytes and compile/clean items
+the previous `MSB4294`, then checks C# and VB source bytes and compile/clean items
 against ordinary generation, including explicit friend keys, project-key
 fallback, unsigned friends and empty no-ops. Construction preserves a stale C#
 output and creates no fresh source or metadata files. F# graph construction

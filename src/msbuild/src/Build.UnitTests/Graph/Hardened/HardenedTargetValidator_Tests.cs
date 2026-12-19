@@ -46,7 +46,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             """,
             new Dictionary<string, HardenedTaskClassification>());
 
-        exception.ErrorCode.ShouldBe("MSB4287");
+        exception.ErrorCode.ShouldBe("MSB4295");
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             """,
             new Dictionary<string, HardenedTaskClassification>());
 
-        exception.ErrorCode.ShouldBe("MSB4287");
+        exception.ErrorCode.ShouldBe("MSB4295");
     }
 
     [Fact]
@@ -193,7 +193,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
                 HardenedValue<string>.NonStatic(ValueState.Deferred(new ValueOrigin("deferred task output")))));
 
         diagnostics.ShouldContain(
-            diagnostic => diagnostic.ErrorCode == "MSB4288",
+            diagnostic => diagnostic.ErrorCode == "MSB4296",
             string.Join(Environment.NewLine, diagnostics.Select(diagnostic => diagnostic.Message)));
     }
 
@@ -317,7 +317,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             """,
             new Dictionary<string, HardenedTaskClassification>());
 
-        exception.ErrorCode.ShouldBe("MSB4287");
+        exception.ErrorCode.ShouldBe("MSB4295");
     }
 
     [Fact]
@@ -337,7 +337,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             """,
             new Dictionary<string, HardenedTaskClassification>());
 
-        exception.ErrorCode.ShouldBe("MSB4287");
+        exception.ErrorCode.ShouldBe("MSB4295");
     }
 
     [Fact]
@@ -364,7 +364,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
 
         diagnostics.Count.ShouldBe(3);
         diagnostics.Count(diagnostic => diagnostic.ErrorCode == "MSB4057").ShouldBe(2);
-        diagnostics.Count(diagnostic => diagnostic.ErrorCode == "MSB4287").ShouldBe(1);
+        diagnostics.Count(diagnostic => diagnostic.ErrorCode == "MSB4295").ShouldBe(1);
     }
 
     [Fact]
@@ -487,7 +487,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             });
 
         diagnostics.ShouldContain(diagnostic =>
-            diagnostic.ErrorCode == "MSB4286" &&
+            diagnostic.ErrorCode == "MSB4294" &&
             diagnostic.Message.Contains("task 'MSBuild' without explicit DeclaredIO"));
     }
 
@@ -559,7 +559,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             """,
             new Dictionary<string, HardenedTaskClassification>());
 
-        exception.ErrorCode.ShouldBe("MSB4287");
+        exception.ErrorCode.ShouldBe("MSB4295");
     }
 
     [Fact]
@@ -594,7 +594,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             """,
             new Dictionary<string, HardenedTaskClassification>());
 
-        exception.ErrorCode.ShouldBe("MSB4286");
+        exception.ErrorCode.ShouldBe("MSB4294");
         exception.Message.ShouldContain("OnError");
     }
 
@@ -654,7 +654,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
 
         IReadOnlyList<InvalidProjectFileException> diagnostics = validator.Validate(project, "Build");
 
-        diagnostics.ShouldContain(diagnostic => diagnostic.ErrorCode == "MSB4286" && diagnostic.Message.Contains("OnError"));
+        diagnostics.ShouldContain(diagnostic => diagnostic.ErrorCode == "MSB4294" && diagnostic.Message.Contains("OnError"));
     }
 
     [Fact]
@@ -682,7 +682,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
 
         diagnostics.Count.ShouldBe(2);
         diagnostics.ShouldContain(diagnostic => diagnostic.ErrorCode == "MSB4186");
-        diagnostics.ShouldContain(diagnostic => diagnostic.ErrorCode == "MSB4287");
+        diagnostics.ShouldContain(diagnostic => diagnostic.ErrorCode == "MSB4295");
     }
 
     [Fact]
@@ -722,7 +722,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             new Dictionary<string, HardenedTaskClassification>());
 
         diagnostics.Count.ShouldBe(1);
-        diagnostics[0].ErrorCode.ShouldBe("MSB4286");
+        diagnostics[0].ErrorCode.ShouldBe("MSB4294");
         diagnostics[0].Message.ShouldContain("metadata expressions in the condition of target 'Build'");
     }
 
@@ -762,7 +762,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             """,
             new Dictionary<string, HardenedTaskClassification>());
 
-        exception.ErrorCode.ShouldBe("MSB4287");
+        exception.ErrorCode.ShouldBe("MSB4295");
     }
 
     [Fact]
@@ -804,7 +804,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
         IReadOnlyList<InvalidProjectFileException> diagnostics = validator.Validate(project, "Build");
 
         diagnostics.Count.ShouldBe(2);
-        diagnostics.Count(diagnostic => diagnostic.ErrorCode == "MSB4287").ShouldBe(2);
+        diagnostics.Count(diagnostic => diagnostic.ErrorCode == "MSB4295").ShouldBe(2);
     }
 
     [Fact]
@@ -825,7 +825,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
         IReadOnlyList<InvalidProjectFileException> diagnostics = validator.Validate(project, "Build");
 
         diagnostics.Count.ShouldBe(1);
-        diagnostics[0].ErrorCode.ShouldBe("MSB4287");
+        diagnostics[0].ErrorCode.ShouldBe("MSB4295");
     }
 
     [Fact]
@@ -855,7 +855,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
 
         InvalidProjectFileException exception = validator.Validate(project, "Build").ShouldHaveSingleItem();
 
-        exception.ErrorCode.ShouldBe("MSB4286");
+        exception.ErrorCode.ShouldBe("MSB4294");
         exception.Message.ShouldContain("Output element");
         exception.Message.ShouldContain("Declared-IO task 'Generate'");
     }
@@ -1005,7 +1005,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
         IReadOnlyList<InvalidProjectFileException> diagnostics = validator.Validate(project, "Build");
 
         diagnostics.Count.ShouldBe(1);
-        diagnostics[0].ErrorCode.ShouldBe("MSB4286");
+        diagnostics[0].ErrorCode.ShouldBe("MSB4294");
         diagnostics[0].Message.ShouldContain($"a missing '{missingParameter}' parameter");
         validator.GetDeclaredIOFootprintsForTesting().ShouldBeEmpty();
     }
@@ -1167,7 +1167,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             """,
             new Dictionary<string, HardenedTaskClassification>());
 
-        exception.ErrorCode.ShouldBe("MSB4287");
+        exception.ErrorCode.ShouldBe("MSB4295");
         exception.Message.ShouldContain("Exists");
     }
 
@@ -1235,7 +1235,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             """,
             new Dictionary<string, HardenedTaskClassification>());
 
-        exception.ErrorCode.ShouldBe("MSB4287");
+        exception.ErrorCode.ShouldBe("MSB4295");
     }
 
     [Fact]
@@ -1449,7 +1449,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             """,
             new Dictionary<string, HardenedTaskClassification>());
 
-        exception.ErrorCode.ShouldBe("MSB4286");
+        exception.ErrorCode.ShouldBe("MSB4294");
         exception.Message.ShouldContain("AllowEmptyTelemetry");
     }
 
@@ -1584,7 +1584,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
                 project,
                 logTaskInputs: false).ExecuteTask(lookup));
 
-        exception.ErrorCode.ShouldBe("MSB4289");
+        exception.ErrorCode.ShouldBe("MSB4297");
     }
 
     [Fact]
@@ -1616,7 +1616,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             new HardenedTargetValidator().Validate(project, lookup, ["Build"], plan);
 
         diagnostics.Count.ShouldBe(1);
-        diagnostics[0].ErrorCode.ShouldBe("MSB4290");
+        diagnostics[0].ErrorCode.ShouldBe("MSB4298");
     }
 
     [RequiresSymbolicLinksFact]
@@ -1649,7 +1649,7 @@ public sealed class HardenedTargetValidator_Tests(ITestOutputHelper output)
             new HardenedTargetValidator().Validate(project, lookup, ["Build"], plan);
 
         diagnostics.Count.ShouldBe(1);
-        diagnostics[0].ErrorCode.ShouldBe("MSB4290");
+        diagnostics[0].ErrorCode.ShouldBe("MSB4298");
     }
 
     [Fact]
