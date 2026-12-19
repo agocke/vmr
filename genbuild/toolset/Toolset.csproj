@@ -16,8 +16,14 @@
     <PackageReference Include="Microsoft.Extensions.DependencyModel" Version="$(MicrosoftExtensionsDependencyModelPackageVersion)" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="$(SystemSecurityCryptographyPkcsPackageVersion)" />
     <PackageReference Include="System.IO.Hashing" Version="$(SystemIOHashingPackageVersion)" />
-    <PackageDownload Include="Microsoft.NETCore.App.Ref" Version="[$(GenBuildTargetingPackVersion)]" Condition="'$(GenBuildTargetingPackVersion)' != ''" />
   </ItemGroup>
+  <!-- Download the pack for its overrides unless the SDK already downloads it because it is not installed. -->
+  <Target Name="AddTargetingPackDownload" BeforeTargets="CollectPackageDownloads" DependsOnTargets="ProcessFrameworkReferences" Condition="'$(GenBuildTargetingPackVersion)' != ''">
+    <ItemGroup>
+      <_GenBuildTargetingPackDownload Include="Microsoft.NETCore.App.Ref" Version="[$(GenBuildTargetingPackVersion)]" />
+      <PackageDownload Include="@(_GenBuildTargetingPackDownload)" Exclude="@(PackageDownload)" />
+    </ItemGroup>
+  </Target>
   <Target Name="StageToolDependencies" AfterTargets="Build" Condition="'$(GenBuildToolsetDirectory)' != ''">
     <Error Condition="'$(GenBuildMSBuildDepsFile)' == ''" Text="Use genbuild.proj to supply the source-built MSBuild dependency manifest." />
     <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(TargetPath)&quot; &quot;$(GenBuildMSBuildDepsFile)&quot; &quot;$(ProjectDepsFilePath)&quot; &quot;$(TargetDir)MSBuild.deps.json&quot;" />

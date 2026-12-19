@@ -165,10 +165,13 @@ build SDK redist, templates, workloads, the SDK CLI driver, or a runtime. With
 MSBuild's pinned .NET 11 SDK on `PATH`, build from `src/msbuild`:
 
 ```sh
-dotnet msbuild ../../genbuild/genbuild.proj -m:1 -nr:false -bl:{}
+dotnet msbuild -restore ../../genbuild/genbuild.proj -m:1 -nr:false -bl:{}
 ```
 
-`GenBuildBootstrapSdk` and `GenBuildDotNetHost` select explicit build-time paths.
+Components and app projects are `MSBuild` project requests from `genbuild.proj`,
+so `genbuild restore` and `genbuild build` construct them in the root graph.
+`GenBuildBootstrapSdk` and `GenBuildDotNetHost` select explicit build-time paths
+for SDK data and the remaining nested package builds.
 `GenBuildSkipComponentBuild=true` reassembles already-built components; the default
 builds them from this VMR. The old composite-SDK script is not the entry point.
 Roslyn's compiler tasks reference source-built Utilities, not the cached package:

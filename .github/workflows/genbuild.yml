@@ -44,7 +44,7 @@ jobs:
       - name: Build the standalone app
         run: |
           mkdir -p artifacts/log/genbuild/Release
-          dotnet msbuild genbuild/genbuild.proj -p:Configuration=Release -m:1 -nr:false \
+          dotnet msbuild -restore genbuild/genbuild.proj -p:Configuration=Release -m:1 -nr:false \
             '-bl:artifacts/log/genbuild/Release/genbuild-{}.binlog'
 
       - name: Check the assembled app

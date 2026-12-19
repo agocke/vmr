@@ -16,7 +16,7 @@ access to the component repositories' configured NuGet feeds.
 Run these commands from the **VMR root**:
 
 ```sh
-dotnet msbuild genbuild/genbuild.proj -m:1 -nr:false -bl:{}
+dotnet msbuild -restore genbuild/genbuild.proj -m:1 -nr:false -bl:{}
 ```
 
 This builds the selected MSBuild, SDK-task, Roslyn, SourceLink, NuGet, and Arcade
@@ -57,6 +57,11 @@ compiler-server output with isolated compilation.
 
 `genbuild.proj` is the complete build entry point. `genbuild.csproj` only compiles
 the CLI; building that project alone does not assemble its toolset.
+It builds the components and app projects with `MSBuild` project requests, like
+project references, so its `Restore` target restores all of them; always pass
+`-restore` (or run `genbuild restore` before `genbuild build`). The projects build
+in the invoking MSBuild process and log to its binary log. The task and tool
+package targets still run a separate `dotnet msbuild` per package.
 The compiler tasks reference source-built MSBuild Framework and Utilities for
 the task environment. The component pipeline builds
 their `netstandard2.0` compile-time contracts first and ships the modern
@@ -67,14 +72,15 @@ components first, or explicit `GenBuildMSBuildFrameworkAssembly` and
 After the initial component build, reassemble without rebuilding components:
 
 ```sh
-dotnet msbuild genbuild/genbuild.proj -p:GenBuildSkipComponentBuild=true -bl:{}
+dotnet msbuild -restore genbuild/genbuild.proj -p:GenBuildSkipComponentBuild=true -bl:{}
 ```
 
 Release is the default for the app, source-built components, and smoke-test
 toolset selection. Use `-p:Configuration=Debug` for debugging. Smoke fixtures
 still exercise their intentional Debug/Release configuration cases. If necessary,
 `GenBuildDotNetHost` and `GenBuildBootstrapSdk` select explicit build-time
-paths to `dotnet` and its SDK directory, respectively.
+paths to `dotnet` and its SDK directory for the package builds and SDK data;
+the components and app use the SDK running `genbuild.proj`.
 After Utilities changes, rebuild both MSBuild and the action-host component
 before skipping component builds: each ships its own Utilities copy.
 
@@ -100,7 +106,7 @@ To build the app and pack its runtime task integrations together, use a unique
 package version:
 
 ```sh
-dotnet msbuild genbuild/genbuild.proj -t:PackTaskPackages \
+dotnet msbuild -restore genbuild/genbuild.proj -t:PackTaskPackages \
   -p:GenBuildTaskPackageVersion=12.0.0-genbuild.1 -m:1 -nr:false -bl:{}
 ```
 
@@ -125,7 +131,7 @@ To package genbuild itself as a .NET global tool, build and pack the app togethe
 with its complete toolset:
 
 ```sh
-dotnet msbuild genbuild/genbuild.proj -t:PackGenBuildTool \
+dotnet msbuild -restore genbuild/genbuild.proj -t:PackGenBuildTool \
   -p:GenBuildToolPackageVersion=12.0.0-genbuild.3 -m:1 -nr:false -bl:{}
 ```
 
