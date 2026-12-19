@@ -62,6 +62,10 @@ project references, so its `Restore` target restores all of them; always pass
 `-restore` (or run `genbuild restore` before `genbuild build`). The projects build
 in the invoking MSBuild process and log to its binary log. The task and tool
 package targets still run a separate `dotnet msbuild` per package.
+Components report the files they place in their output directories through
+[`Payload.targets`](Payload.targets)' `GetGenBuildPayload` target, derived from the
+same items Common and the SDK copy; assembly stages those files rather than
+enumerating component output directories.
 The compiler tasks reference source-built MSBuild Framework and Utilities for
 the task environment. The component pipeline builds
 their `netstandard2.0` compile-time contracts first and ships the modern
@@ -69,7 +73,8 @@ implementations. Building the Roslyn task project separately requires those
 components first, or explicit `GenBuildMSBuildFrameworkAssembly` and
 `GenBuildMSBuildUtilitiesAssembly` paths; cached packages are insufficient.
 
-After the initial component build, reassemble without rebuilding components:
+After the initial component build, reassemble without restoring or explicitly
+rebuilding components (staging still runs the staged components' incremental builds):
 
 ```sh
 dotnet msbuild -restore genbuild/genbuild.proj -p:GenBuildSkipComponentBuild=true -bl:{}

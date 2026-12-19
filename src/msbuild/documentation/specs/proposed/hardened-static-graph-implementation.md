@@ -170,6 +170,8 @@ dotnet msbuild -restore ../../genbuild/genbuild.proj -m:1 -nr:false -bl:{}
 
 Components and app projects are `MSBuild` project requests from `genbuild.proj`,
 so `genbuild restore` and `genbuild build` construct them in the root graph.
+Assembly stages the files each component reports through `GetGenBuildPayload`
+rather than globbing component output directories.
 `GenBuildBootstrapSdk` and `GenBuildDotNetHost` select explicit build-time paths
 for SDK data and the remaining nested package builds.
 `GenBuildSkipComponentBuild=true` reassembles already-built components; the default
