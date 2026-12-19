@@ -84,7 +84,8 @@ Copyright (c) .NET Foundation. All rights reserved.
           DependsOnTargets="_ComputeReferenceAssemblies"
           AfterTargets="CopyFilesToOutputDirectory">
 
-    <Copy SourceFiles="@(_ReferenceOnlyAssemblies)"
+    <Copy Condition="'$(MSBuildHardenedGraph)' != 'true'"
+          SourceFiles="@(_ReferenceOnlyAssemblies)"
           DestinationFolder="$(OutDir)$(RefAssembliesFolderName)"
           SkipUnchangedFiles="$(SkipCopyUnchangedFiles)"
           OverwriteReadOnlyFiles="$(OverwriteReadOnlyFiles)"
@@ -96,6 +97,12 @@ Copyright (c) .NET Foundation. All rights reserved.
       <Output TaskParameter="DestinationFiles" ItemName="FileWrites"/>
 
     </Copy>
+
+    <CopyFiles Condition="'$(MSBuildHardenedGraph)' == 'true' and '@(_ReferenceOnlyAssemblies)' != ''"
+               SourceFiles="@(_ReferenceOnlyAssemblies)"
+               DestinationFiles="@(_ReferenceOnlyAssemblies->'$(OutDir)$(RefAssembliesFolderName)/%(Filename)%(Extension)')"
+               DeclaredInputs="@(_ReferenceOnlyAssemblies)"
+               DeclaredOutputs="@(_ReferenceOnlyAssemblies->'$(OutDir)$(RefAssembliesFolderName)/%(Filename)%(Extension)')" />
 
   </Target>
 

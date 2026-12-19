@@ -2,5 +2,6 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath Condition="'$(GenBuildToolsetDirectory)' != ''">$(GenBuildToolsetDirectory)tool-host/</OutputPath>
   </PropertyGroup>
 </Project>

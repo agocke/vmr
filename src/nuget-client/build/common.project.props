@@ -117,6 +117,10 @@
     <DefineConstants>TRACE</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(MSBuildHardenedGraph)' == 'true'">
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+
   <PropertyGroup>
     <MinimumVisualStudioVersion>15.0</MinimumVisualStudioVersion>
     <VsixOutputDirName>VS15</VsixOutputDirName>

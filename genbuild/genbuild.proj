@@ -32,8 +32,16 @@
     <_BootstrapArcadeProperties Condition="'$(_BootstrapArcadeProperties)' != '' and '$(ArcadeXliffTasksRoot)' == '' and '$(MicrosoftDotNetXliffTasksVersion)' == '' and '$(MicrosoftDotNetXliffTasksPackageVersion)' == ''">$(_BootstrapArcadeProperties);ArcadeXliffTasksRoot=$([MSBuild]::NormalizeDirectory('$(MSBuildToolsPath)', 'Arcade', 'XliffTasks'))</_BootstrapArcadeProperties>
     <!-- An explicit global value prevents MicroBuild from searching for optional plugins in NuGet projects. -->
     <_BootstrapMicroBuildProperties Condition="('$(MSBuildRestoreGraphInputs)' == 'true' or '$(MSBuildHardenedGraph)' == 'true') and '$(MicroBuildPluginDirectory)' == ''">MicroBuildPluginDirectory=$(MicroBuildOverridePluginDirectory)</_BootstrapMicroBuildProperties>
+    <_BootstrapNuGetFrameworkProperties Condition="('$(MSBuildRestoreGraphInputs)' == 'true' or '$(MSBuildHardenedGraph)' == 'true') and '$(TargetFrameworksLibrary)' == ''">TargetFrameworksLibrary=net10.0</_BootstrapNuGetFrameworkProperties>
+    <_BootstrapResourceProperties Condition="('$(MSBuildRestoreGraphInputs)' == 'true' or '$(MSBuildHardenedGraph)' == 'true') and '$(EmbeddedResourceUseDependentUponConvention)' == ''">EmbeddedResourceUseDependentUponConvention=false</_BootstrapResourceProperties>
+    <_BootstrapManagedExeProperties Condition="('$(MSBuildRestoreGraphInputs)' == 'true' or '$(MSBuildHardenedGraph)' == 'true') and '$(UseAppHost)' == ''">UseAppHost=false</_BootstrapManagedExeProperties>
+    <_BootstrapSdkTaskProperties Condition="'$(MSBuildRestoreGraphInputs)' == 'true' or '$(MSBuildHardenedGraph)' == 'true'">BuildSdkLayout=false</_BootstrapSdkTaskProperties>
+    <_BootstrapTaskClientProperties Condition="'$(GenBuildNativeToolchainProps)' != '' and ('$(MSBuildRestoreGraphInputs)' == 'true' or '$(MSBuildHardenedGraph)' == 'true')">_IsPublishing=true;GenBuildTaskClientNativeToolchainProps=$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(GenBuildNativeToolchainProps)'))</_BootstrapTaskClientProperties>
+    <!-- Each child Restore publishes its catalog and member files together; Build imports them through the restored locator. -->
+    <_BootstrapPackCatalogDirectory Condition="'$(MSBuildRestoreGraphInputs)' == 'true' and '$(MSBuildGraphSdkBindingsDirectory)' != '' and '$(FrameworkPackInputsPath)' == '' and '$(FrameworkPackResourceDirectory)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(MSBuildGraphSdkBindingsDirectory)', 'framework-pack-resources', 'bootstrap', '$(Configuration)'))</_BootstrapPackCatalogDirectory>
     <!-- Components return the files they place in their output directories; see Payload.targets. -->
-    <_ComponentRequestProperties>Configuration=$(Configuration);$(_ComponentProperties);$(_BootstrapArcadeProperties);$(_BootstrapMicroBuildProperties);CustomAfterMicrosoftCommonTargets=$(MSBuildThisFileDirectory)Payload.targets</_ComponentRequestProperties>
+    <!-- Keep bootstrap global properties common to direct and transitive component requests. -->
+    <_ComponentRequestProperties>Configuration=$(Configuration);$(_ComponentProperties);$(_BootstrapArcadeProperties);$(_BootstrapMicroBuildProperties);$(_BootstrapResourceProperties);$(_BootstrapManagedExeProperties);$(_BootstrapSdkTaskProperties);CustomAfterMicrosoftCommonTargets=$(MSBuildThisFileDirectory)Payload.targets</_ComponentRequestProperties>
     <!-- Project requests inherit this project's global properties; these only configure the root. -->
     <_RootOnlyProperties>GenBuildOutputDirectory;GenBuildBootstrapSdk;GenBuildDotNetHost;GenBuildCCompiler;GenBuildCCompilerSearchPath;GenBuildNativeToolchainProps;GenBuildSkipComponentBuild;GenBuildToolPackageVersion</_RootOnlyProperties>
     <_BootstrapResxTaskDirectory Condition="'$(GenBuildAppArtifactsDirectory)' == ''">$(GenBuildRoot)artifacts/obj/genbuild-bootstrap/$(Configuration)/</_BootstrapResxTaskDirectory>
@@ -46,7 +54,8 @@
 
   <ItemGroup>
     <Component Include="$(GenBuildRoot)src/msbuild/src/Utilities/Microsoft.Build.Utilities.csproj" Tfm="netstandard2.0" ArtifactsDirectory="$(GenBuildMSBuildArtifactsDirectory)" />
-    <Component Include="$(GenBuildRoot)src/msbuild/src/MSBuild/MSBuild.csproj;$(GenBuildRoot)src/msbuild/src/MSBuild.ActionTaskHost/MSBuild.ActionTaskHost.csproj" Tfm="net11.0" ArtifactsDirectory="$(GenBuildMSBuildArtifactsDirectory)" Staged="true" />
+    <Component Include="$(GenBuildRoot)src/msbuild/src/MSBuild/MSBuild.csproj;$(GenBuildRoot)src/msbuild/src/MSBuild.ActionTaskHost/MSBuild.ActionTaskHost.csproj"
+               Tfm="net11.0" ArtifactsDirectory="$(GenBuildMSBuildArtifactsDirectory)" Staged="true" />
     <Component Include="$(GenBuildRoot)src/sdk/src/Tasks/Microsoft.NET.Build.Tasks/Microsoft.NET.Build.Tasks.csproj" Tfm="net11.0" ArtifactsDirectory="$(GenBuildSdkArtifactsDirectory)" Staged="true" Packaged="true" />
     <!-- Microsoft.NET.Build.Tasks builds ApiCompat as a project reference; this requests the same configuration. -->
     <Component Include="$(GenBuildRoot)src/sdk/src/Compatibility/ApiCompat/Microsoft.DotNet.ApiCompat.Task/Microsoft.DotNet.ApiCompat.Task.csproj" ArtifactsDirectory="$(GenBuildSdkArtifactsDirectory)" Packaged="true" />
@@ -56,9 +65,8 @@
     <Component Include="$(MSBuildThisFileDirectory)arcade/templating/Templating.csproj" Tfm="net11.0" Staged="true" Packaged="true" />
     <Component Include="$(GenBuildRoot)src/roslyn/src/Compilers/Core/MSBuildTask/MSBuild/Microsoft.Build.Tasks.CodeAnalysis.csproj" Tfm="net10.0" ArtifactsDirectory="$(GenBuildRoslynArtifactsDirectory)" Staged="true" />
     <Component Include="$(GenBuildRoot)src/roslyn/src/CodeStyle/Tools/CodeStyleConfigFileGenerator.csproj;$(GenBuildRoot)src/roslyn/src/RoslynAnalyzers/Tools/GenerateDocumentationAndConfigFiles/GenerateDocumentationAndConfigFiles.csproj" Tfm="net10.0" ArtifactsDirectory="$(GenBuildRoslynArtifactsDirectory)" />
-    <Component Include="$(GenBuildRoot)src/roslyn/src/Compilers/CSharp/csc/AnyCpu/csc.csproj" Tfm="net10.0" ArtifactsDirectory="$(GenBuildRoslynArtifactsDirectory)" Staged="true" />
-    <Component Include="$(GenBuildRoot)src/roslyn/src/Compilers/VisualBasic/vbc/AnyCpu/vbc.csproj" Tfm="net10.0" ArtifactsDirectory="$(GenBuildRoslynArtifactsDirectory)" Staged="true" />
-    <Component Include="$(GenBuildRoot)src/roslyn/src/Compilers/Server/VBCSCompiler/AnyCpu/VBCSCompiler.csproj" Tfm="net10.0" ArtifactsDirectory="$(GenBuildRoslynArtifactsDirectory)" Staged="true" />
+    <Component Include="$(GenBuildRoot)src/roslyn/src/Compilers/CSharp/csc/AnyCpu/csc.csproj;$(GenBuildRoot)src/roslyn/src/Compilers/VisualBasic/vbc/AnyCpu/vbc.csproj;$(GenBuildRoot)src/roslyn/src/Compilers/Server/VBCSCompiler/AnyCpu/VBCSCompiler.csproj"
+               Tfm="net10.0" ArtifactsDirectory="$(GenBuildRoslynArtifactsDirectory)" Staged="true" />
     <Component Include="$(GenBuildRoot)src/roslyn/src/CodeStyle/CSharp/CodeFixes/Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes.csproj;$(GenBuildRoot)src/roslyn/src/CodeStyle/VisualBasic/CodeFixes/Microsoft.CodeAnalysis.VisualBasic.CodeStyle.Fixes.vbproj;$(GenBuildRoot)src/roslyn/src/RoslynAnalyzers/Microsoft.CodeAnalysis.Analyzers/Core/Microsoft.CodeAnalysis.Analyzers.csproj;$(GenBuildRoot)src/roslyn/src/RoslynAnalyzers/Microsoft.CodeAnalysis.BannedApiAnalyzers/CSharp/Microsoft.CodeAnalysis.CSharp.BannedApiAnalyzers.csproj" Tfm="netstandard2.0" ArtifactsDirectory="$(GenBuildRoslynArtifactsDirectory)" />
     <Component Include="$(GenBuildRoot)src/sdk/src/Microsoft.CodeAnalysis.NetAnalyzers/src/Microsoft.CodeAnalysis.NetAnalyzers.Package.csproj" ArtifactsDirectory="$(GenBuildSdkArtifactsDirectory)" NetAnalyzerManifests="true" />
     <Component Include="$(MSBuildThisFileDirectory)arcade/genfacades/GenFacades.csproj" Tfm="net11.0" Staged="true" Packaged="true" />
@@ -71,12 +79,15 @@
     <Component Include="@(SourceLink->'$(GenBuildRoot)src/sourcelink/src/%(Source)/%(Identity).csproj')" Tfm="net10.0" ArtifactsDirectory="$(GenBuildSourceLinkArtifactsDirectory)" Staged="true" Packaged="true" />
     <Component Update="@(Component)">
       <ArtifactsProperties Condition="'%(Component.ArtifactsDirectory)' != ''">ArtifactsDir=%(Component.ArtifactsDirectory)</ArtifactsProperties>
-      <ArtifactsProperties Condition="'%(Component.ArtifactsDirectory)' == ''">GenBuildArcadeArtifactsDirectory=$(GenBuildArcadeArtifactsDirectory);GenBuildArcadeNuGetArtifactsDirectory=$(GenBuildArcadeNuGetArtifactsDirectory);ArtifactsDirectory=$(GenBuildArcadeNuGetArtifactsDirectory)</ArtifactsProperties>
+      <ArtifactsProperties Condition="'%(Component.ArtifactsDirectory)' == ''">GenBuildArcadeArtifactsDirectory=$(GenBuildArcadeArtifactsDirectory);GenBuildArcadeNuGetArtifactsDirectory=$(GenBuildArcadeNuGetArtifactsDirectory);ArtifactsDirectory=$(GenBuildArcadeNuGetArtifactsDirectory);$(_BootstrapNuGetFrameworkProperties)</ArtifactsProperties>
       <BuildProperties>%(ArtifactsProperties)</BuildProperties>
       <BuildProperties Condition="'%(Component.Tfm)' != ''">%(ArtifactsProperties);TargetFramework=%(Component.Tfm)</BuildProperties>
     </Component>
     <!-- Restore the outer project; Build selects the component's framework. -->
     <_ComponentRestore Include="@(Component)" AdditionalProperties="%(ArtifactsProperties)" />
+    <_ComponentRestore Update="@(_ComponentRestore)" Condition="'$(_BootstrapPackCatalogDirectory)' != ''">
+      <AdditionalProperties>%(_ComponentRestore.AdditionalProperties);FrameworkPackResourceDirectory=$(_BootstrapPackCatalogDirectory)%(_ComponentRestore.Filename)%(_ComponentRestore.Extension)/</AdditionalProperties>
+    </_ComponentRestore>
     <_ComponentBuild Include="@(Component)" AdditionalProperties="%(BuildProperties)" />
   </ItemGroup>
 
@@ -102,7 +113,13 @@
   <Target Name="Restore" DependsOnTargets="ValidateInputs;_GetAppProjects">
     <MSBuild Condition="'$(GenBuildSkipComponentBuild)' != 'true'" Projects="@(_ComponentRestore)" Targets="Restore"
              Properties="$(_ComponentRequestProperties)" RemoveProperties="$(_RootOnlyProperties);GenBuildAppArtifactsDirectory" />
-    <MSBuild Projects="@(_AppProject)" Targets="Restore" Properties="Configuration=$(Configuration);$(_AppProperties)" RemoveProperties="$(_RootOnlyProperties)" />
+    <ItemGroup>
+      <_AppRestore Include="@(_AppProject)" />
+      <_AppRestore Condition="'$(_BootstrapPackCatalogDirectory)' != ''">
+        <AdditionalProperties>%(_AppRestore.AdditionalProperties);FrameworkPackResourceDirectory=$(_BootstrapPackCatalogDirectory)%(_AppRestore.Filename)%(_AppRestore.Extension)/</AdditionalProperties>
+      </_AppRestore>
+    </ItemGroup>
+    <MSBuild Projects="@(_AppRestore)" Targets="Restore" Properties="Configuration=$(Configuration);$(_AppProperties)" RemoveProperties="$(_RootOnlyProperties)" />
   </Target>
 
   <Target Name="BuildComponents" DependsOnTargets="ValidateInputs;_ValidateBootstrapSdkFacts" Condition="'$(GenBuildSkipComponentBuild)' != 'true'">
@@ -114,23 +131,25 @@
     <!-- Listed in build order: later projects consume earlier tools and staged files. -->
     <ItemGroup>
       <_AppProject Include="$(MSBuildThisFileDirectory)task-client/MSBuild.ActionTaskClient.csproj" Condition="'$(OS)' != 'Windows_NT'"
-                   BuildTarget="Publish" AdditionalProperties="GenBuildToolsetDirectory=$(GenBuildToolsetDirectory)" />
+                   BuildTarget="Publish" AdditionalProperties="GenBuildToolsetDirectory=$(GenBuildToolsetDirectory);$(_BootstrapTaskClientProperties)" />
       <_AppProject Include="$(MSBuildThisFileDirectory)file-tools/GenBuild.FileTools.csproj;$(MSBuildThisFileDirectory)arcade-tools/GenBuild.ArcadeTools.csproj;$(MSBuildThisFileDirectory)runtime-tools/GenBuild.RuntimeTools.csproj"
-                   AdditionalProperties="OutputPath=$(GenBuildToolsetDirectory)tool-host/;$(_ComponentProperties)" />
+                   AdditionalProperties="GenBuildToolsetDirectory=$(GenBuildToolsetDirectory);OutputPath=$(GenBuildToolsetDirectory)tool-host/;$(_ComponentProperties)" />
       <_AppProject Include="$(MSBuildThisFileDirectory)arcade/bootstrap/GenerateResxSource.csproj" AdditionalProperties="OutputPath=$(_BootstrapResxTaskDirectory)" />
       <_AppProject Include="$(MSBuildThisFileDirectory)apicompat-tools/GenBuild.ApiCompatTools.csproj"
-                   AdditionalProperties="OutputPath=$(GenBuildToolsetDirectory)tool-host/;GenBuildSdkArtifactsDirectory=$(GenBuildSdkArtifactsDirectory);$(_BootstrapResxProperty);$(_ComponentProperties)" />
+                   AdditionalProperties="GenBuildToolsetDirectory=$(GenBuildToolsetDirectory);OutputPath=$(GenBuildToolsetDirectory)tool-host/;GenBuildSdkArtifactsDirectory=$(GenBuildSdkArtifactsDirectory);$(_BootstrapResxProperty);$(_ComponentProperties)" />
       <_AppProject Include="$(MSBuildThisFileDirectory)formatters/GenBuild.Formatters.csproj" AdditionalProperties="OutputPath=$(GenBuildToolsetDirectory)formatters/;$(_ComponentProperties)" />
       <_AppProject Include="$(MSBuildThisFileDirectory)tasks/GenBuild.Tasks.csproj" AdditionalProperties="GenBuildToolsetDirectory=$(GenBuildToolsetDirectory);$(_ComponentProperties)" />
       <_AppProject Include="$(MSBuildThisFileDirectory)genbuild.csproj" AdditionalProperties="OutputPath=$(GenBuildOutputDirectory)" />
       <_AppProject Include="$(MSBuildThisFileDirectory)toolset/Toolset.csproj"
-                   AdditionalProperties="GenBuildTargetingPackVersion=$(GenBuildTargetingPackVersion);GenBuildMSBuildDepsFile=$(_MSBuildOutput)MSBuild.deps.json;GenBuildToolsetDirectory=$(GenBuildToolsetDirectory);$(_BootstrapMicroBuildProperties)" />
-      <_AppProject Include="$(MSBuildThisFileDirectory)sdk-tools/GenBuild.SdkTools.csproj" AdditionalProperties="GenBuildToolsetDirectory=$(GenBuildToolsetDirectory);$(_BootstrapResxProperty)" />
+                   AdditionalProperties="GenBuildTargetingPackVersion=$(GenBuildTargetingPackVersion);GenBuildMSBuildDepsFile=$(_MSBuildOutput)MSBuild.deps.json;GenBuildToolsetDirectory=$(GenBuildToolsetDirectory);TargetFrameworksExe=net10.0;$(_BootstrapArcadeProperties);$(_BootstrapMicroBuildProperties);$(_BootstrapNuGetFrameworkProperties);$(_BootstrapResourceProperties)" />
+      <_AppProject Include="$(MSBuildThisFileDirectory)sdk-tools/GenBuild.SdkTools.csproj"
+                   BuildAfterAssembly="$(MSBuildHardenedGraph)" AdditionalProperties="GenBuildToolsetDirectory=$(GenBuildToolsetDirectory);$(_BootstrapResxProperty)" />
     </ItemGroup>
   </Target>
 
   <Target Name="BuildApp" DependsOnTargets="ValidateInputs;_GetAppProjects">
-    <MSBuild Projects="@(_AppProject)" Targets="%(_AppProject.BuildTarget)" Properties="Configuration=$(Configuration);$(_AppProperties)" RemoveProperties="$(_RootOnlyProperties)" />
+    <MSBuild Projects="@(_AppProject->WithoutMetadataValue('BuildAfterAssembly', 'true'))" Targets="%(_AppProject.BuildTarget)"
+             Properties="Configuration=$(Configuration);$(_AppProperties)" RemoveProperties="$(_RootOnlyProperties)" />
   </Target>
 
   <Import Project="ReadSandbox.targets" />
@@ -149,6 +168,11 @@
     <MSBuild Projects="@(_ComponentBuild->WithMetadataValue('NetAnalyzerManifests', 'true'))" Targets="GetGenBuildNetAnalyzerFiles"
              Properties="$(_ComponentRequestProperties);CreateBootstrap=false" RemoveProperties="$(_RootOnlyProperties);GenBuildAppArtifactsDirectory">
       <Output TaskParameter="TargetOutputs" ItemName="_NetAnalyzerManifest" />
+    </MSBuild>
+    <MSBuild Condition="'$(MSBuildHardenedGraph)' == 'true'"
+             Projects="@(_AppProject->WithMetadataValue('Filename', 'Toolset'))" Targets="GetGenBuildToolsetFiles"
+             Properties="Configuration=$(Configuration);$(_AppProperties)" RemoveProperties="$(_RootOnlyProperties)">
+      <Output TaskParameter="TargetOutputs" ItemName="_ToolsetPayload" />
     </MSBuild>
     <ItemGroup>
       <_Engine Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'MSBuild'))" />
@@ -204,7 +228,8 @@
     <ItemGroup>
       <_StagedFile Include="@(_Host)" Destination="$(GenBuildToolsetDirectory)action-host/%(_Host.RelativePath)" />
       <_StagedFile Include="@(_BootstrapData)" Destination="$(GenBuildToolsetDirectory)%(_BootstrapData.Filename)%(_BootstrapData.Extension)" />
-      <_StagedFile Include="@(_PruneData)" Destination="$(GenBuildToolsetDirectory)%(_PruneData.RelativePath)" />
+      <_StagedFile Include="@(_PruneData)" Destination="$(GenBuildToolsetDirectory)%(_PruneData.RelativePath)"
+                   Condition="'$(MSBuildHardenedGraph)' != 'true' or '%(_PruneData.RelativePath)' != 'PrunePackageData/11.0/Microsoft.NETCore.App/PackageOverrides.txt'" />
       <_StagedFile Include="@(_SdkTask)" Destination="$(_Sdk)tools/net11.0/%(_SdkTask.RelativePath)" />
       <_StagedFile Include="@(_CSharpCompiler)" Destination="$(GenBuildToolsetDirectory)Roslyn/bincore/%(_CSharpCompiler.RelativePath)" />
       <_StagedFile Include="@(_VisualBasicCompiler)" Destination="$(GenBuildToolsetDirectory)Roslyn/bincore/%(_VisualBasicCompiler.RelativePath)" />
@@ -241,10 +266,16 @@
       <_StagedEngineFile Include="@(_Engine)" Destination="$(GenBuildToolsetDirectory)%(_Engine.RelativePath)" />
       <_StagedEngineFile Remove="@(_StagedFile)" MatchOnMetadata="Destination" />
       <_StagedFile Include="@(_StagedEngineFile)" />
+      <!-- Ordinary assembly stages the component files after the NuGet dependencies. -->
+      <_ToolsetPayload Remove="@(_StagedFile)" MatchOnMetadata="Destination" />
+      <_StagedFile Include="@(_ToolsetPayload)" />
     </ItemGroup>
     <Copy Condition="'$(MSBuildHardenedGraph)' != 'true'" SourceFiles="@(_StagedFile)" DestinationFiles="@(_StagedFile->'%(Destination)')" SkipUnchangedFiles="true" />
     <CopyFiles Condition="'$(MSBuildHardenedGraph)' == 'true'" SourceFiles="@(_StagedFile)" DestinationFiles="@(_StagedFile->'%(Destination)')"
                DeclaredInputs="@(_StagedFile)" DeclaredOutputs="@(_StagedFile->'%(Destination)')" />
+    <!-- SDK tools compile against the staged toolset. Construct their actions after staging those inputs. -->
+    <MSBuild Condition="'$(MSBuildHardenedGraph)' == 'true'" Projects="@(_AppProject->WithMetadataValue('BuildAfterAssembly', 'true'))" Targets="Build"
+             Properties="Configuration=$(Configuration);$(_AppProperties)" RemoveProperties="$(_RootOnlyProperties)" />
     <!-- Ordinary builds may reuse an output directory; hardened builds publish declared outputs only. -->
     <ItemGroup Condition="'$(MSBuildHardenedGraph)' != 'true'">
       <_ObsoleteCompiler Include="$(GenBuildToolsetDirectory)Roslyn/bincore/**/*"

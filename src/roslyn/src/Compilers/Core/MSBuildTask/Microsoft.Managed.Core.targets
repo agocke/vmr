@@ -21,6 +21,10 @@
   </PropertyGroup>
   <Import Project="$(CompilerInputsPath)" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
   <UsingTask TaskName="Microsoft.CodeAnalysis.BuildTasks.ResolveCompilerDependencies" AssemblyFile="$(_BuildTasksDirectory)$(_BuildTasksAssemblyName).dll" />
+  <!-- Both C# and VB SDK projects can use Csc to build satellite assemblies. -->
+  <UsingTask TaskName="Microsoft.CodeAnalysis.BuildTasks.FormatCsc" AssemblyFile="$(_BuildTasksDirectory)$(_BuildTasksAssemblyName).dll" />
+  <UsingTask TaskName="Microsoft.CodeAnalysis.BuildTasks.Csc" AssemblyFile="$(_BuildTasksDirectory)$(_BuildTasksAssemblyName).dll"
+             Condition="'$(MSBuildHardenedGraph)' == 'true'" Override="true" />
 
   <Target Name="ShimReferencePathsWhenCommonTargetsDoesNotUnderstandReferenceAssemblies"
           BeforeTargets="CoreCompile"

@@ -24,6 +24,9 @@ namespace Microsoft.Build.Tasks;
 public sealed class ResolveReferencePaths : TaskExtension, IMultiThreadableTask
 {
     public ITaskItem[] References { get; set; } = [];
+    public bool FindRelatedFiles { get; set; } = true;
+    public bool FindSatellites { get; set; } = true;
+    public string[] AllowedRelatedFileExtensions { get; set; } = [".xml"];
     public ITaskItem[] DeclaredInputs { get; set; } = [];
     public ITaskItem[] DeclaredOutputs { get; set; } = [];
     public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
@@ -35,16 +38,23 @@ public sealed class ResolveReferencePaths : TaskExtension, IMultiThreadableTask
     public ITaskItem[] RelatedFiles { get; private set; } = [];
 
     [Output]
+    public ITaskItem[] SatelliteFiles { get; private set; } = [];
+
+    [Output]
     public ITaskItem[] CopyLocalFiles { get; private set; } = [];
 
     public override bool Execute()
     {
         ResolvedFiles = [];
         RelatedFiles = [];
+        SatelliteFiles = [];
         CopyLocalFiles = [];
         List<ITaskItem> resolved = new(References.Length);
         List<ITaskItem> related = [];
+        List<ITaskItem> satellites = [];
         List<ITaskItem> copyLocal = [];
+        bool includeDocumentation = FindRelatedFiles && Array.Exists(AllowedRelatedFileExtensions,
+            static extension => extension.Equals(".xml", StringComparison.OrdinalIgnoreCase));
 
         foreach (ITaskItem source in References)
         {
@@ -88,27 +98,68 @@ public sealed class ResolveReferencePaths : TaskExtension, IMultiThreadableTask
                 copyLocal.Add(reference);
             }
 
-            string debugSymbols = reference.GetMetadata("DebugSymbolsFile");
-            if (debugSymbols.Length != 0)
+            if (!AddRelatedFile(reference, "DebugSymbolsFile", copy, related, copyLocal)
+                || (includeDocumentation && !AddRelatedFile(reference, "XmlDocumentationFile", copy, related, copyLocal)))
             {
-                if (!TryGetPath(debugSymbols, "DebugSymbolsFile", out string symbolsPath))
-                {
-                    return false;
-                }
+                return false;
+            }
 
-                reference.SetMetadata("DebugSymbolsFile", EscapingUtilities.Escape(symbolsPath));
-                TaskItem symbols = new(reference) { ItemSpec = EscapingUtilities.Escape(symbolsPath) };
-                related.Add(symbols);
-                if (copy)
+            string satelliteFiles = FindSatellites ? ((ITaskItem2)reference).GetMetadataValueEscaped("SatelliteAssemblyFiles") : "";
+            if (satelliteFiles.Length != 0)
+            {
+                foreach (string file in satelliteFiles.Split([';'], StringSplitOptions.RemoveEmptyEntries))
                 {
-                    copyLocal.Add(symbols);
+                    if (!TryGetPath(EscapingUtilities.UnescapeAll(file), "SatelliteAssemblyFiles", out string satellitePath))
+                    {
+                        return false;
+                    }
+
+                    string? culture = Path.GetFileName(Path.GetDirectoryName(satellitePath));
+                    if (string.IsNullOrEmpty(culture))
+                    {
+                        Log.LogErrorWithCodeFromResources("General.InvalidValue", $"SatelliteAssemblyFiles ({satellitePath})", nameof(ResolveReferencePaths));
+                        return false;
+                    }
+
+                    TaskItem satellite = new(reference) { ItemSpec = EscapingUtilities.Escape(satellitePath) };
+                    satellite.SetMetadata("OriginalItemSpec", EscapingUtilities.Escape(path));
+                    satellite.SetMetadata("DestinationSubDirectory", EscapingUtilities.Escape(culture + Path.DirectorySeparatorChar));
+                    satellites.Add(satellite);
+                    if (copy)
+                    {
+                        copyLocal.Add(satellite);
+                    }
                 }
             }
         }
 
         ResolvedFiles = [.. resolved];
         RelatedFiles = [.. related];
+        SatelliteFiles = [.. satellites];
         CopyLocalFiles = [.. copyLocal];
+        return true;
+    }
+
+    private bool AddRelatedFile(TaskItem reference, string metadata, bool copy, List<ITaskItem> related, List<ITaskItem> copyLocal)
+    {
+        string file = reference.GetMetadata(metadata);
+        if (file.Length == 0)
+        {
+            return true;
+        }
+        if (!TryGetPath(file, metadata, out string path))
+        {
+            return false;
+        }
+
+        string escapedPath = EscapingUtilities.Escape(path);
+        reference.SetMetadata(metadata, escapedPath);
+        TaskItem item = new(reference) { ItemSpec = escapedPath };
+        related.Add(item);
+        if (copy)
+        {
+            copyLocal.Add(item);
+        }
         return true;
     }
 

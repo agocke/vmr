@@ -2351,6 +2351,8 @@ Copyright (C) Microsoft Corporation. All rights reserved.
         <AssemblyVersion Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(_HardenedProjectOutputAssemblyVersion)' != ''">$(_HardenedProjectOutputAssemblyVersion)</AssemblyVersion>
         <FileVersion Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(_HardenedProjectOutputFileVersion)' != ''">$(_HardenedProjectOutputFileVersion)</FileVersion>
         <DebugSymbolsFile Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(_DebugSymbolsProduced)' == 'true' and '$(SkipCopyingSymbolsToOutputDirectory)' != 'true' and '$(CopyOutputSymbolsToOutputDirectory)' != 'false'">@(_DebugSymbolsOutputPath->'%(FullPath)')</DebugSymbolsFile>
+        <XmlDocumentationFile Condition="'$(MSBuildHardenedGraph)' == 'true' and '$(_DocumentationFileProduced)' == 'true' and ('$(CopyDocumentationFileToOutputDirectory)' == '' or '$(CopyDocumentationFileToOutputDirectory)' == 'true')">@(FinalDocFile->'%(FullPath)')</XmlDocumentationFile>
+        <SatelliteAssemblyFiles Condition="'$(MSBuildHardenedGraph)' == 'true'">@(IntermediateSatelliteAssembliesWithTargetPath->'$(TargetDir)%(Culture)/$(TargetName).resources.dll')</SatelliteAssemblyFiles>
         <CopyUpToDateMarker Condition="'$(MSBuildHardenedGraph)' != 'true'">@(CopyUpToDateMarker)</CopyUpToDateMarker>
       </TargetPathWithTargetPlatformMoniker>
     </ItemGroup>
@@ -2604,11 +2606,15 @@ Copyright (C) Microsoft Corporation. All rights reserved.
     </ResolveAssemblyReference>
 
     <ResolveReferencePaths References="@(ReferencePath);@(Reference);@(_ResolvedProjectReferencePaths);@(_ExplicitReference)"
+                           FindRelatedFiles="$(ResolveAssemblyReferencesFindRelatedFiles)"
+                           FindSatellites="$(ResolveAssemblyReferencesFindRelatedSatellites)"
+                           AllowedRelatedFileExtensions="$(AllowedReferenceRelatedFileExtensions)"
                            DeclaredInputs=""
                            DeclaredOutputs=""
                            Condition="'$(MSBuildHardenedGraph)' == 'true'">
       <Output TaskParameter="ResolvedFiles" ItemName="_HardenedResolvedReferencePaths" />
       <Output TaskParameter="RelatedFiles" ItemName="_ReferenceRelatedPaths" />
+      <Output TaskParameter="SatelliteFiles" ItemName="ReferenceSatellitePaths" />
       <Output TaskParameter="CopyLocalFiles" ItemName="ReferenceCopyLocalPaths" />
     </ResolveReferencePaths>
 
@@ -5883,6 +5889,7 @@ Copyright (C) Microsoft Corporation. All rights reserved.
     <Copy
         SourceFiles="@(AppConfigWithTargetPath)"
         DestinationFiles="@(AppConfigWithTargetPath->'$(OutDir)%(TargetPath)')"
+        Condition="'$(MSBuildHardenedGraph)' != 'true'"
         OverwriteReadOnlyFiles="$(OverwriteReadOnlyFiles)"
         Retries="$(CopyRetryCount)"
         RetryDelayMilliseconds="$(CopyRetryDelayMilliseconds)"
@@ -5893,6 +5900,12 @@ Copyright (C) Microsoft Corporation. All rights reserved.
       <Output TaskParameter="DestinationFiles" ItemName="FileWrites"/>
 
     </Copy>
+
+    <CopyFiles SourceFiles="@(AppConfigWithTargetPath)"
+               DestinationFiles="@(AppConfigWithTargetPath->'$(OutDir)%(TargetPath)')"
+               DeclaredInputs="@(AppConfigWithTargetPath)"
+               DeclaredOutputs="@(AppConfigWithTargetPath->'$(OutDir)%(TargetPath)')"
+               Condition="'$(MSBuildHardenedGraph)' == 'true'" />
 
   </Target>
 

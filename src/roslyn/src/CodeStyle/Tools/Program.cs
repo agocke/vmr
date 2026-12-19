@@ -240,8 +240,8 @@ public static class Program
                            AnalysisLevelPrefixStyle is used to set the EffectiveAnalysisLevelStyle below.
                            AnalysisLevelSuffixStyle is used to map to the correct global config.
                       -->
-                      <AnalysisLevelPrefixStyle Condition="$(AnalysisLevelStyle.Contains('-'))">$([System.Text.RegularExpressions.Regex]::Replace($(AnalysisLevelStyle), '-(.)*', ''))</AnalysisLevelPrefixStyle>
-                      <AnalysisLevelSuffixStyle Condition="'$(AnalysisLevelPrefixStyle)' != ''">$([System.Text.RegularExpressions.Regex]::Replace($(AnalysisLevelStyle), '$(AnalysisLevelPrefixStyle)-', ''))</AnalysisLevelSuffixStyle>
+                      <AnalysisLevelPrefixStyle Condition="$(AnalysisLevelStyle.Contains('-'))">$(AnalysisLevelStyle.Split('-')[0])</AnalysisLevelPrefixStyle>
+                      <AnalysisLevelSuffixStyle Condition="'$(AnalysisLevelPrefixStyle)' != ''">$(AnalysisLevelStyle.Substring($([MSBuild]::Add($(AnalysisLevelPrefixStyle.Length), 1))))</AnalysisLevelSuffixStyle>
 
                       <!-- Default 'AnalysisLevelSuffixStyle' to the core 'AnalysisLevelSuffix' -->
                       <AnalysisLevelSuffixStyle Condition="'$(AnalysisLevelSuffixStyle)' == ''">$(AnalysisLevelSuffix)</AnalysisLevelSuffixStyle>

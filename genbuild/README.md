@@ -117,6 +117,38 @@ Run Restore again when the bootstrap SDK changes. By default, component Restore
 and Build use the executing seed's Arcade and XLIFF tools. Use a freshly
 assembled seed so both integrations come from the same build.
 
+For a clean Linux x64 self-build, set `host` to an absolute path to a .NET
+runtime host, `seed` to the absolute path to the assembled `genbuild.dll`, and
+`native_props` to the absolute path to your [native toolchain bindings](#experimental-launcher-read-enforcement).
+Use the same build properties for Restore and Build:
+
+```sh
+out=$(mktemp -d "$PWD/artifacts/obj/genbuild-bootstrap.XXXXXX")
+run_genbuild() {
+  phase=$1
+  shift
+  env -u DOTNET_ADDITIONAL_DEPS -u MSBuildSDKsPath -u MSBUILD_EXE_PATH \
+    DOTNET_HOST_PATH="$host" "$host" "$seed" "$phase" genbuild/genbuild.proj \
+    -p:Configuration=Release -p:MSBuildGraphRepositoryRoot="$PWD" \
+    -p:MSBuildGraphSdkBindingsDirectory="$out/bindings" \
+    -p:GenBuildOutputDirectory="$out/product" \
+    -p:GenBuildAppArtifactsDirectory="$out/app/" \
+    -p:GenBuildMSBuildArtifactsDirectory="$out/msbuild/" \
+    -p:GenBuildRoslynArtifactsDirectory="$out/roslyn/" \
+    -p:GenBuildSdkArtifactsDirectory="$out/sdk/" \
+    -p:GenBuildSourceLinkArtifactsDirectory="$out/sourcelink/" \
+    -p:GenBuildArcadeArtifactsDirectory="$out/arcade/" \
+    -p:GenBuildArcadeNuGetArtifactsDirectory="$out/arcade-nuget/" \
+    -p:GenBuildNativeToolchainProps="$native_props" "-bl:$out/$phase-{}.binlog" "$@"
+}
+run_genbuild restore
+run_genbuild build --backend ninja -p:MSBuildEmitActionGraph="$out/build.ninja"
+ninja -C "$out" -f build.ninja
+```
+
+Run Ninja again to check for a no-op. To build another generation, set `seed`
+to `$out/product/genbuild.dll` and repeat with a fresh `out` directory.
+
 To build the app and pack its runtime task integrations together, use a unique
 package version:
 
@@ -623,8 +655,14 @@ bootstrap, pass `GenBuildNativeToolchainProps` to import a project file that set
 `GenBuildCCompiler` to an absolute executable path and lists its exact toolchain
 files in `@(GenBuildCCompilerInput)`, including the compiler's subprocesses,
 headers, and link inputs. Set `GenBuildCCompilerSearchPath` to the pinned tool
-directories if the compiler driver needs `PATH`. The experimental
-`genbuild build <project> --backend ninja --enforce-reads` option wraps
+directories if the compiler driver needs `PATH`. The same file is imported in
+the `MSBuild.ActionTaskClient` publish request. Scope the Native AOT bindings
+described above to that project. To select a matching source-built runtime
+pack independently of the host ILCompiler package, set
+`PublishAotUsingRuntimePack=true` and update the `net11.0` `KnownRuntimePack`
+with `RuntimePackLabels=NativeAOT` to the matching `LatestRuntimeFrameworkVersion`.
+
+The experimental `genbuild build <project> --backend ninja --enforce-reads` option wraps
 tasks and direct tool commands with this launcher, except `DeclaredExec`
 invocations that explicitly set `Sandbox="none"`. It also sets
 `UseSharedCompilation=false`: a compiler server started inside one action's
