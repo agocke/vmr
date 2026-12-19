@@ -9,9 +9,7 @@
     <GenBuildDotNetHost Condition="'$(GenBuildDotNetHost)' == ''">$(DOTNET_HOST_PATH)</GenBuildDotNetHost>
     <GenBuildDotNetHost Condition="'$(GenBuildDotNetHost)' == '' and '$(OS)' != 'Windows_NT'">$([MSBuild]::NormalizePath('$(GenBuildBootstrapSdk)', '../../dotnet'))</GenBuildDotNetHost>
     <GenBuildDotNetHost Condition="'$(GenBuildDotNetHost)' == ''">$([MSBuild]::NormalizePath('$(GenBuildBootstrapSdk)', '../../dotnet.exe'))</GenBuildDotNetHost>
-    <_MSBuild>&quot;$(GenBuildDotNetHost)&quot; &quot;$(GenBuildBootstrapSdk)MSBuild.dll&quot;</_MSBuild>
     <_BuildArguments>-p:Configuration=$(Configuration) -m:1 -nr:false -v:minimal</_BuildArguments>
-    <GenBuildCCompiler Condition="'$(GenBuildCCompiler)' == ''">cc</GenBuildCCompiler>
     <GenBuildMSBuildArtifactsDirectory Condition="'$(GenBuildMSBuildArtifactsDirectory)' == ''">$(GenBuildRoot)src/msbuild/artifacts/</GenBuildMSBuildArtifactsDirectory>
     <GenBuildRoslynArtifactsDirectory Condition="'$(GenBuildRoslynArtifactsDirectory)' == ''">$(GenBuildRoot)src/roslyn/artifacts/</GenBuildRoslynArtifactsDirectory>
     <GenBuildSdkArtifactsDirectory Condition="'$(GenBuildSdkArtifactsDirectory)' == ''">$(GenBuildRoot)src/sdk/artifacts/</GenBuildSdkArtifactsDirectory>
@@ -32,7 +30,7 @@
     <!-- Components return the files they place in their output directories; see Payload.targets. -->
     <_ComponentRequestProperties>Configuration=$(Configuration);$(_ComponentProperties);CustomAfterMicrosoftCommonTargets=$(MSBuildThisFileDirectory)Payload.targets</_ComponentRequestProperties>
     <!-- Project requests inherit this project's global properties; these only configure the root. -->
-    <_RootOnlyProperties>GenBuildOutputDirectory;GenBuildBootstrapSdk;GenBuildDotNetHost;GenBuildCCompiler;GenBuildSkipComponentBuild;GenBuildToolPackageVersion</_RootOnlyProperties>
+    <_RootOnlyProperties>GenBuildOutputDirectory;GenBuildBootstrapSdk;GenBuildDotNetHost;GenBuildCCompiler;GenBuildCCompilerSearchPath;GenBuildNativeToolchainProps;GenBuildSkipComponentBuild;GenBuildToolPackageVersion</_RootOnlyProperties>
     <_BootstrapResxTaskDirectory Condition="'$(GenBuildAppArtifactsDirectory)' == ''">$(GenBuildRoot)artifacts/obj/genbuild-bootstrap/$(Configuration)/</_BootstrapResxTaskDirectory>
     <_BootstrapResxTaskDirectory Condition="'$(GenBuildAppArtifactsDirectory)' != ''">$([MSBuild]::NormalizeDirectory('$(GenBuildAppArtifactsDirectory)', 'bootstrap', '$(Configuration)'))</_BootstrapResxTaskDirectory>
     <_BootstrapResxProperty>ArcadeSdkBuildTasksAssembly=$(_BootstrapResxTaskDirectory)GenBuild.BootstrapResxTask.dll</_BootstrapResxProperty>
@@ -89,10 +87,7 @@
     </_AppProject>
   </ItemDefinitionGroup>
 
-  <Target Name="ValidateInputs">
-    <Error Condition="!Exists('$(GenBuildDotNetHost)') or !Exists('$(GenBuildBootstrapSdk)MSBuild.dll')" Text="Build with a .NET 11 SDK. Set GenBuildDotNetHost and GenBuildBootstrapSdk to explicit build-time tool paths if needed." />
-    <MakeDir Directories="$(GenBuildRoot)artifacts/log/genbuild/$(Configuration)" />
-  </Target>
+  <Import Project="BootstrapSdk.targets" />
 
   <!--
     Components and app projects are project requests in this build, like project references: ordinary MSBuild
@@ -105,16 +100,12 @@
     <MSBuild Projects="@(_AppProject)" Targets="Restore" Properties="Configuration=$(Configuration);$(_AppProperties)" RemoveProperties="$(_RootOnlyProperties)" />
   </Target>
 
-  <Target Name="BuildComponents" DependsOnTargets="ValidateInputs" Condition="'$(GenBuildSkipComponentBuild)' != 'true'">
+  <Target Name="BuildComponents" DependsOnTargets="ValidateInputs;_ValidateBootstrapSdkFacts" Condition="'$(GenBuildSkipComponentBuild)' != 'true'">
     <MSBuild Projects="@(_ComponentBuild)" Targets="Build"
              Properties="$(_ComponentRequestProperties);CreateBootstrap=false" RemoveProperties="$(_RootOnlyProperties);GenBuildAppArtifactsDirectory" />
   </Target>
 
-  <Target Name="_GetAppProjects">
-    <XmlPeek XmlInputPath="$(GenBuildBootstrapSdk)Microsoft.NETCoreSdk.BundledVersions.props" Query="/Project/ItemGroup/KnownFrameworkReference[@Include='Microsoft.NETCore.App' and @TargetFramework='net11.0']/@TargetingPackVersion">
-      <Output TaskParameter="Result" PropertyName="GenBuildTargetingPackVersion" />
-    </XmlPeek>
-    <Error Condition="'$(GenBuildTargetingPackVersion)' == ''" Text="The build-time SDK must declare the .NET 11 targeting-pack version." />
+  <Target Name="_GetAppProjects" DependsOnTargets="_ReadBootstrapSdk;_ValidateBootstrapSdkFacts">
     <!-- Listed in build order: later projects consume earlier tools and staged files. -->
     <ItemGroup>
       <_AppProject Include="$(MSBuildThisFileDirectory)task-client/MSBuild.ActionTaskClient.csproj" Condition="'$(OS)' != 'Windows_NT'"
@@ -137,11 +128,7 @@
     <MSBuild Projects="@(_AppProject)" Targets="%(_AppProject.BuildTarget)" Properties="Configuration=$(Configuration);$(_AppProperties)" RemoveProperties="$(_RootOnlyProperties)" />
   </Target>
 
-  <Target Name="BuildReadSandbox" DependsOnTargets="Assemble" Condition="$([MSBuild]::IsOSPlatform('Linux'))">
-    <MakeDir Directories="$(GenBuildToolsetDirectory)read-sandbox" />
-    <Exec Command="&quot;$(GenBuildCCompiler)&quot; -std=c11 -O2 -Wall -Wextra -Werror -Wformat=2 -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic &quot;$(MSBuildThisFileDirectory)landlock-launcher/launcher.c&quot; -o &quot;$(GenBuildToolsetDirectory)read-sandbox/genbuild-landlock&quot;" />
-  </Target>
-
+  <Import Project="ReadSandbox.targets" />
   <Import Project="CodeStyleManifests.targets" />
 
   <Target Name="Assemble" DependsOnTargets="BuildComponents;BuildApp;GenerateAnalyzerManifests">
@@ -165,8 +152,6 @@
       <_Host Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'MSBuild.ActionTaskHost'))" />
       <_SdkTask Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'Microsoft.NET.Build.Tasks'))" />
       <_SdkTaskDependency Include="@(_Engine->WithMetadataValue('RelativePath', 'Microsoft.Build.Tasks.Core.dll'));@(_Engine->WithMetadataValue('RelativePath', 'System.CodeDom.dll'))" />
-      <_BootstrapData Include="$(GenBuildBootstrapSdk)Microsoft.NETCoreSdk.BundledVersions.props;$(GenBuildBootstrapSdk)RuntimeIdentifierGraph.json;$(GenBuildBootstrapSdk)PortableRuntimeIdentifierGraph.json" />
-      <_PruneData Include="$(GenBuildBootstrapSdk)PrunePackageData/**/*" />
       <!-- Csc references the compiler host interfaces in Tasks.Core even when no IDE host object is used. -->
       <_RoslynTaskPayload Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'Microsoft.Build.Tasks.CodeAnalysis'))" />
       <_RoslynTask Include="@(_RoslynTaskPayload->WithMetadataValue('RelativePath', 'Microsoft.Build.Tasks.CodeAnalysis.dll'));@(_RoslynTaskPayload->WithMetadataValue('RelativePath', 'Microsoft.Build.Tasks.CodeAnalysis.deps.json'))" />
@@ -213,6 +198,8 @@
     </ItemGroup>
     <ItemGroup>
       <_StagedFile Include="@(_Host)" Destination="$(GenBuildToolsetDirectory)action-host/%(_Host.RelativePath)" />
+      <_StagedFile Include="@(_BootstrapData)" Destination="$(GenBuildToolsetDirectory)%(_BootstrapData.Filename)%(_BootstrapData.Extension)" />
+      <_StagedFile Include="@(_PruneData)" Destination="$(GenBuildToolsetDirectory)%(_PruneData.RelativePath)" />
       <_StagedFile Include="@(_SdkTask)" Destination="$(_Sdk)tools/net11.0/%(_SdkTask.RelativePath)" />
       <_StagedFile Include="@(_CSharpCompiler)" Destination="$(GenBuildToolsetDirectory)Roslyn/bincore/%(_CSharpCompiler.RelativePath)" />
       <_StagedFile Include="@(_VisualBasicCompiler)" Destination="$(GenBuildToolsetDirectory)Roslyn/bincore/%(_VisualBasicCompiler.RelativePath)" />
@@ -253,8 +240,6 @@
     <Copy Condition="'$(MSBuildHardenedGraph)' != 'true'" SourceFiles="@(_StagedFile)" DestinationFiles="@(_StagedFile->'%(Destination)')" SkipUnchangedFiles="true" />
     <CopyFiles Condition="'$(MSBuildHardenedGraph)' == 'true'" SourceFiles="@(_StagedFile)" DestinationFiles="@(_StagedFile->'%(Destination)')"
                DeclaredInputs="@(_StagedFile)" DeclaredOutputs="@(_StagedFile->'%(Destination)')" />
-    <Copy SourceFiles="@(_BootstrapData)" DestinationFiles="@(_BootstrapData->'$(GenBuildToolsetDirectory)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_PruneData)" DestinationFiles="@(_PruneData->'$(GenBuildToolsetDirectory)PrunePackageData/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <!-- Ordinary builds may reuse an output directory; hardened builds publish declared outputs only. -->
     <ItemGroup Condition="'$(MSBuildHardenedGraph)' != 'true'">
       <_ObsoleteCompiler Include="$(GenBuildToolsetDirectory)Roslyn/bincore/**/*"
@@ -267,11 +252,22 @@
       <_CompilerCatalogLine Include="@(_CodeStyleCommon->'&lt;_CompilerAnalyzerFile Include=&quot;%24(MSBuildThisFileDirectory)../Sdks/Microsoft.NET.Sdk/codestyle/cs/%(Filename)%(Extension)&quot; /&gt;');@(_CSharpCodeStyle->'&lt;_CompilerAnalyzerFile Include=&quot;%24(MSBuildThisFileDirectory)../Sdks/Microsoft.NET.Sdk/codestyle/cs/%(Filename)%(Extension)&quot; /&gt;')" />
       <_CompilerCatalogLine Include="@(_CodeStyleCommon->'&lt;_CompilerAnalyzerFile Include=&quot;%24(MSBuildThisFileDirectory)../Sdks/Microsoft.NET.Sdk/codestyle/vb/%(Filename)%(Extension)&quot; /&gt;');@(_VisualBasicCodeStyle->'&lt;_CompilerAnalyzerFile Include=&quot;%24(MSBuildThisFileDirectory)../Sdks/Microsoft.NET.Sdk/codestyle/vb/%(Filename)%(Extension)&quot; /&gt;')" />
     </ItemGroup>
-    <WriteLinesToFile File="$(GenBuildToolsetDirectory)Roslyn/CompilerInputs.props"
-                      Lines="&lt;Project&gt;;&lt;ItemGroup&gt;;@(_CompilerCatalogLine);&lt;/ItemGroup&gt;;&lt;/Project&gt;"
-                      Overwrite="true" WriteOnlyWhenDifferent="true" />
-    <WriteLinesToFile File="$(GenBuildOutputDirectory)component-inputs.txt" Lines="VMR=$(GenBuildRoot);BootstrapSdk=$(GenBuildBootstrapSdk);Configuration=$(Configuration);NuGet sources: src/nuget-client;C# compiler sources: src/roslyn" Overwrite="true" WriteOnlyWhenDifferent="true" />
-    <Message Importance="high" Text="genbuild app: $(GenBuildOutputDirectory)genbuild.dll (external .NET runtime required; no SDK redist)" />
+    <PropertyGroup>
+      <_CompilerCatalog>$(GenBuildToolsetDirectory)Roslyn/CompilerInputs.props</_CompilerCatalog>
+      <_ComponentInputReport>$(GenBuildOutputDirectory)component-inputs.txt</_ComponentInputReport>
+      <_ComponentInputLines>VMR=$(GenBuildRoot);BootstrapSdk=$(GenBuildBootstrapSdk);Configuration=$(Configuration);NuGet sources: src/nuget-client;C# compiler sources: src/roslyn</_ComponentInputLines>
+    </PropertyGroup>
+    <WriteLinesToFile Condition="'$(MSBuildHardenedGraph)' != 'true'" File="$(_CompilerCatalog)"
+                      Lines="&lt;Project&gt;;&lt;ItemGroup&gt;;@(_CompilerCatalogLine);&lt;/ItemGroup&gt;;&lt;/Project&gt;" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile Condition="'$(MSBuildHardenedGraph)' == 'true'" File="$(_CompilerCatalog)"
+                      Lines="&lt;Project&gt;;&lt;ItemGroup&gt;;@(_CompilerCatalogLine);&lt;/ItemGroup&gt;;&lt;/Project&gt;" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      DeclaredInputs="" DeclaredOutputs="$(_CompilerCatalog)" />
+    <WriteLinesToFile Condition="'$(MSBuildHardenedGraph)' != 'true'" File="$(_ComponentInputReport)"
+                      Lines="$(_ComponentInputLines)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile Condition="'$(MSBuildHardenedGraph)' == 'true'" File="$(_ComponentInputReport)"
+                      Lines="$(_ComponentInputLines)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      DeclaredInputs="" DeclaredOutputs="$(_ComponentInputReport)" />
+    <Message Condition="'$(MSBuildHardenedGraph)' != 'true'" Importance="high" Text="genbuild app: $(GenBuildOutputDirectory)genbuild.dll (external .NET runtime required; no SDK redist)" />
   </Target>
 
   <Target Name="Build" DependsOnTargets="Assemble;BuildReadSandbox" />

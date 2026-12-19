@@ -1,0 +1,46 @@
+<Project>
+  <PropertyGroup>
+    <_BootstrapSdkDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(GenBuildBootstrapSdk)'))</_BootstrapSdkDirectory>
+    <_MSBuild>&quot;$(GenBuildDotNetHost)&quot; &quot;$(_BootstrapSdkDirectory)MSBuild.dll&quot;</_MSBuild>
+    <_BootstrapFactsDirectory Condition="'$(GenBuildAppArtifactsDirectory)' == ''">$(MSBuildProjectDirectory)/obj</_BootstrapFactsDirectory>
+    <_BootstrapFactsDirectory Condition="'$(GenBuildAppArtifactsDirectory)' != ''">$(GenBuildAppArtifactsDirectory)</_BootstrapFactsDirectory>
+    <_BootstrapSdkFacts>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(_BootstrapFactsDirectory)', 'hardened', '$(Configuration)', '$(MSBuildProjectFile).bootstrap-sdk.props'))</_BootstrapSdkFacts>
+  </PropertyGroup>
+
+  <Import Project="$(_BootstrapSdkFacts)" Condition="'$(MSBuildHardenedGraph)' == 'true'" />
+
+  <UsingTask TaskName="GenBuild.Tasks.WriteBootstrapSdkInputs" AssemblyFile="$(MSBuildToolsPath)/GenBuild.Tasks.dll"
+             Condition="'$(MSBuildRestoreGraphInputs)' == 'true' and '$(MSBuildHardenedGraph)' != 'true'" />
+
+  <ItemGroup>
+    <_BootstrapData Include="$(_BootstrapSdkDirectory)Microsoft.NETCoreSdk.BundledVersions.props;$(_BootstrapSdkDirectory)RuntimeIdentifierGraph.json;$(_BootstrapSdkDirectory)PortableRuntimeIdentifierGraph.json" />
+  </ItemGroup>
+
+  <Target Name="ValidateInputs" Condition="'$(MSBuildHardenedGraph)' != 'true'">
+    <Error Condition="!Exists('$(GenBuildDotNetHost)') or !Exists('$(_BootstrapSdkDirectory)MSBuild.dll')" Text="Build with a .NET 11 SDK. Set GenBuildDotNetHost and GenBuildBootstrapSdk to explicit build-time tool paths if needed." />
+    <MakeDir Directories="$(GenBuildRoot)artifacts/log/genbuild/$(Configuration)" />
+  </Target>
+
+  <Target Name="_ReadBootstrapSdk" DependsOnTargets="ValidateInputs" Condition="'$(MSBuildHardenedGraph)' != 'true'">
+    <XmlPeek XmlInputPath="$(_BootstrapSdkDirectory)Microsoft.NETCoreSdk.BundledVersions.props" Query="/Project/ItemGroup/KnownFrameworkReference[@Include='Microsoft.NETCore.App' and @TargetFramework='net11.0']/@TargetingPackVersion">
+      <Output TaskParameter="Result" PropertyName="GenBuildTargetingPackVersion" />
+    </XmlPeek>
+    <Error Condition="'$(GenBuildTargetingPackVersion)' == ''" Text="The build-time SDK must declare the .NET 11 targeting-pack version." />
+    <ItemGroup>
+      <_PruneData Include="$(_BootstrapSdkDirectory)PrunePackageData/**/*" />
+      <_PruneData RelativePath="PrunePackageData/%(RecursiveDir)%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_CaptureBootstrapSdk" AfterTargets="Restore" DependsOnTargets="_ReadBootstrapSdk"
+          Condition="'$(MSBuildRestoreGraphInputs)' == 'true' and '$(MSBuildHardenedGraph)' != 'true'">
+    <WriteBootstrapSdkInputs OutputPath="$(_BootstrapSdkFacts)" SdkDirectory="$(_BootstrapSdkDirectory)"
+                            TargetingPackVersion="$(GenBuildTargetingPackVersion)" PruneData="@(_PruneData)" />
+  </Target>
+
+  <Target Name="_ValidateBootstrapSdkFacts" Condition="'$(MSBuildHardenedGraph)' == 'true'">
+    <Error Condition="'$(GenBuildTargetingPackVersion)' == '' or !$([System.String]::Equals('$(_RestoredBootstrapSdkDirectory)', '$(_BootstrapSdkDirectory)', System.StringComparison.Ordinal))"
+           Text="Bootstrap SDK inputs do not match '$(_BootstrapSdkDirectory)'. Run genbuild restore with the same settings."
+           DeclaredInputs="" DeclaredOutputs="" />
+  </Target>
+</Project>

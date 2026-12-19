@@ -109,6 +109,11 @@ are needed.
 Bootstrap builds generate the hosted tools' resource accessors with the same
 Arcade implementation compiled against the build-time SDK. That bootstrap
 task is not shipped with the app; graphs use the packaged Arcade hosted tool.
+When bootstrapping with genbuild, run Restore with the same SDK path,
+configuration, and app artifacts directory as Build. Restore records the
+targeting-pack version and `PrunePackageData` membership in a `.bootstrap-sdk.props`
+import under `obj/hardened` (or `GenBuildAppArtifactsDirectory/hardened`).
+Run Restore again when the bootstrap SDK changes.
 
 To build the app and pack its runtime task integrations together, use a unique
 package version:
@@ -611,7 +616,12 @@ enforcement.
 ### Experimental launcher read enforcement
 
 The Linux app build also compiles `toolset/read-sandbox/genbuild-landlock`
-using `GenBuildCCompiler` (default `cc`). The experimental
+using `GenBuildCCompiler` (default `cc` for stock MSBuild). For a hardened
+bootstrap, pass `GenBuildNativeToolchainProps` to import a project file that sets
+`GenBuildCCompiler` to an absolute executable path and lists its exact toolchain
+files in `@(GenBuildCCompilerInput)`, including the compiler's subprocesses,
+headers, and link inputs. Set `GenBuildCCompilerSearchPath` to the pinned tool
+directories if the compiler driver needs `PATH`. The experimental
 `genbuild build <project> --backend ninja --enforce-reads` option wraps
 tasks and direct tool commands with this launcher, except `DeclaredExec`
 invocations that explicitly set `Sandbox="none"`. It also sets
