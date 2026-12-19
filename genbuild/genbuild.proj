@@ -143,10 +143,7 @@
     <Exec Command="&quot;$(GenBuildCCompiler)&quot; -std=c11 -O2 -Wall -Wextra -Werror -Wformat=2 -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic &quot;$(MSBuildThisFileDirectory)landlock-launcher/launcher.c&quot; -o &quot;$(GenBuildToolsetDirectory)read-sandbox/genbuild-landlock&quot;" />
   </Target>
 
-  <Target Name="GenerateAnalyzerManifests" DependsOnTargets="BuildComponents">
-    <Exec Command="&quot;$(GenBuildDotNetHost)&quot; --roll-forward Major &quot;$(_RoslynOutput)CodeStyleConfigFileGenerator/$(Configuration)/net10.0/CodeStyleConfigFileGenerator.dll&quot; CSharp &quot;$(_RoslynOutput)Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes/$(Configuration)/netstandard2.0&quot; Microsoft.CodeAnalysis.CSharp.CodeStyle.targets &quot;$(_RoslynOutput)Microsoft.CodeAnalysis.CodeStyle/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CodeStyle.dll;$(_RoslynOutput)Microsoft.CodeAnalysis.CSharp.CodeStyle/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CSharp.CodeStyle.dll&quot;" />
-    <Exec Command="&quot;$(GenBuildDotNetHost)&quot; --roll-forward Major &quot;$(_RoslynOutput)CodeStyleConfigFileGenerator/$(Configuration)/net10.0/CodeStyleConfigFileGenerator.dll&quot; VisualBasic &quot;$(_RoslynOutput)Microsoft.CodeAnalysis.VisualBasic.CodeStyle.Fixes/$(Configuration)/netstandard2.0&quot; Microsoft.CodeAnalysis.VisualBasic.CodeStyle.targets &quot;$(_RoslynOutput)Microsoft.CodeAnalysis.CodeStyle/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CodeStyle.dll;$(_RoslynOutput)Microsoft.CodeAnalysis.VisualBasic.CodeStyle/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.VisualBasic.CodeStyle.dll&quot;" />
-  </Target>
+  <Import Project="CodeStyleManifests.targets" />
 
   <Target Name="Assemble" DependsOnTargets="BuildComponents;BuildApp;GenerateAnalyzerManifests">
     <MSBuild Projects="@(_ComponentBuild->WithMetadataValue('Staged', 'true'))" Targets="GetGenBuildPayload"
@@ -203,9 +200,9 @@
       <_ArcadeSdkVersions Include="@(_ArcadeSdkTask->WithMetadataValue('RelativePath', 'DefaultVersions.Generated.props'))" />
       <_ArcadeSdkTask Remove="@(_ArcadeSdkVersions)" />
       <_NetAnalyzerAssembly Include="$(GenBuildSdkArtifactsDirectory)bin/Microsoft.CodeAnalysis.NetAnalyzers/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.NetAnalyzers.dll;$(GenBuildSdkArtifactsDirectory)bin/Microsoft.CodeAnalysis.CSharp.NetAnalyzers/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CSharp.NetAnalyzers.dll;$(GenBuildSdkArtifactsDirectory)bin/Microsoft.CodeAnalysis.VisualBasic.NetAnalyzers/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.VisualBasic.NetAnalyzers.dll" />
-      <_CodeStyleCommon Include="$(_RoslynOutput)Microsoft.CodeAnalysis.CodeStyle/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CodeStyle.dll;$(_RoslynOutput)Microsoft.CodeAnalysis.CodeStyle.Fixes/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CodeStyle.Fixes.dll" />
-      <_CSharpCodeStyle Include="$(_RoslynOutput)Microsoft.CodeAnalysis.CSharp.CodeStyle/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CSharp.CodeStyle.dll;$(_RoslynOutput)Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes.dll" />
-      <_VisualBasicCodeStyle Include="$(_RoslynOutput)Microsoft.CodeAnalysis.VisualBasic.CodeStyle/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.VisualBasic.CodeStyle.dll;$(_RoslynOutput)Microsoft.CodeAnalysis.VisualBasic.CodeStyle.Fixes/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.VisualBasic.CodeStyle.Fixes.dll" />
+      <_CodeStyleCommon Include="$(_CodeStyleAnalyzer);$(_RoslynOutput)Microsoft.CodeAnalysis.CodeStyle.Fixes/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CodeStyle.Fixes.dll" />
+      <_CSharpCodeStyle Include="$(_CSharpCodeStyleAnalyzer);$(_RoslynOutput)Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes.dll" />
+      <_VisualBasicCodeStyle Include="$(_VisualBasicCodeStyleAnalyzer);$(_RoslynOutput)Microsoft.CodeAnalysis.VisualBasic.CodeStyle.Fixes/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.VisualBasic.CodeStyle.Fixes.dll" />
       <_CompileTimeMSBuild Include="$(GenBuildMSBuildFrameworkAssembly);$(GenBuildMSBuildUtilitiesAssembly)" />
       <_XliffTask Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'XliffTasks'))" />
       <_GenFacadesTask Include="@(_ComponentPayload->WithMetadataValue('GenBuildProject', 'GenFacades'))" />
@@ -234,6 +231,8 @@
       <_StagedFile Include="@(_CSharpCodeStyle)" Destination="$(_Sdk)codestyle/cs/%(_CSharpCodeStyle.Filename)%(_CSharpCodeStyle.Extension)" />
       <_StagedFile Include="@(_CodeStyleCommon)" Destination="$(_Sdk)codestyle/vb/%(_CodeStyleCommon.Filename)%(_CodeStyleCommon.Extension)" />
       <_StagedFile Include="@(_VisualBasicCodeStyle)" Destination="$(_Sdk)codestyle/vb/%(_VisualBasicCodeStyle.Filename)%(_VisualBasicCodeStyle.Extension)" />
+      <_StagedFile Include="@(_CSharpCodeStyleManifest)" Destination="$(_Sdk)codestyle/cs/build/%(_CSharpCodeStyleManifest.RelativePath)" />
+      <_StagedFile Include="@(_VisualBasicCodeStyleManifest)" Destination="$(_Sdk)codestyle/vb/build/%(_VisualBasicCodeStyleManifest.RelativePath)" />
       <_StagedFile Include="@(_SdkPackageFile)" Destination="$(_Sdk)%(_SdkPackageFile.PackageFile)" />
       <_StagedFile Include="@(_ApiCompatPackageFile)" Destination="$(GenBuildToolsetDirectory)ApiCompat/%(_ApiCompatPackageFile.PackageFile)" />
       <_StagedFile Include="@(_SourceLinkPackageFile)" Destination="$(GenBuildToolsetDirectory)Sdks/%(_SourceLinkPackageFile.GenBuildProject)/%(_SourceLinkPackageFile.PackageFile)" />
@@ -261,15 +260,9 @@
     <ItemGroup>
       <_NetAnalyzerBuild Include="$(_NetAnalyzers)Build/**/*" />
       <_NetAnalyzerConfig Include="$(_NetAnalyzers)GlobalAnalyzerConfigs/**/*" />
-      <_CSharpConfig Include="$(_RoslynOutput)Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes/$(Configuration)/netstandard2.0/config/**/*" />
-      <_VisualBasicConfig Include="$(_RoslynOutput)Microsoft.CodeAnalysis.VisualBasic.CodeStyle.Fixes/$(Configuration)/netstandard2.0/config/**/*" />
     </ItemGroup>
     <Copy SourceFiles="@(_NetAnalyzerBuild)" DestinationFiles="@(_NetAnalyzerBuild->'$(_Sdk)analyzers/build/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_NetAnalyzerConfig)" DestinationFiles="@(_NetAnalyzerConfig->'$(_Sdk)analyzers/build/config/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(_RoslynOutput)Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CSharp.CodeStyle.targets" DestinationFolder="$(_Sdk)codestyle/cs/build/" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(_RoslynOutput)Microsoft.CodeAnalysis.VisualBasic.CodeStyle.Fixes/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.VisualBasic.CodeStyle.targets" DestinationFolder="$(_Sdk)codestyle/vb/build/" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_CSharpConfig)" DestinationFiles="@(_CSharpConfig->'$(_Sdk)codestyle/cs/build/config/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_VisualBasicConfig)" DestinationFiles="@(_VisualBasicConfig->'$(_Sdk)codestyle/vb/build/config/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <ItemGroup>
       <_CompilerCatalogLine Include="@(_CSharpCompiler->'&lt;_CompilerToolInput Include=&quot;%24(MSBuildThisFileDirectory)bincore/%(RelativePath)&quot; /&gt;');@(_VisualBasicCompiler->'&lt;_CompilerToolInput Include=&quot;%24(MSBuildThisFileDirectory)bincore/%(RelativePath)&quot; /&gt;');@(_CompilerServer->'&lt;_CompilerToolInput Include=&quot;%24(MSBuildThisFileDirectory)bincore/%(Filename)%(Extension)&quot; /&gt;')" />
       <_CompilerCatalogLine Include="@(_NetAnalyzerAssembly->'&lt;_CompilerAnalyzerFile Include=&quot;%24(MSBuildThisFileDirectory)../Sdks/Microsoft.NET.Sdk/analyzers/%(Filename)%(Extension)&quot; /&gt;')" />

@@ -1,0 +1,45 @@
+<Project>
+  <PropertyGroup>
+    <_CodeStyleGeneratorDir>$(_RoslynOutput)CodeStyleConfigFileGenerator/$(Configuration)/net10.0/</_CodeStyleGeneratorDir>
+    <_CodeStyleGenerator>$(_CodeStyleGeneratorDir)CodeStyleConfigFileGenerator.dll</_CodeStyleGenerator>
+    <_CodeStyleAnalyzer>$(_RoslynOutput)Microsoft.CodeAnalysis.CodeStyle/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CodeStyle.dll</_CodeStyleAnalyzer>
+    <_CSharpCodeStyleAnalyzer>$(_RoslynOutput)Microsoft.CodeAnalysis.CSharp.CodeStyle/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.CSharp.CodeStyle.dll</_CSharpCodeStyleAnalyzer>
+    <_VisualBasicCodeStyleAnalyzer>$(_RoslynOutput)Microsoft.CodeAnalysis.VisualBasic.CodeStyle/$(Configuration)/netstandard2.0/Microsoft.CodeAnalysis.VisualBasic.CodeStyle.dll</_VisualBasicCodeStyleAnalyzer>
+    <_CSharpCodeStyleManifestDir>$(_RoslynOutput)Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes/$(Configuration)/netstandard2.0</_CSharpCodeStyleManifestDir>
+    <_VisualBasicCodeStyleManifestDir>$(_RoslynOutput)Microsoft.CodeAnalysis.VisualBasic.CodeStyle.Fixes/$(Configuration)/netstandard2.0</_VisualBasicCodeStyleManifestDir>
+    <_CSharpCodeStyleTargets>Microsoft.CodeAnalysis.CSharp.CodeStyle.targets</_CSharpCodeStyleTargets>
+    <_VisualBasicCodeStyleTargets>Microsoft.CodeAnalysis.VisualBasic.CodeStyle.targets</_VisualBasicCodeStyleTargets>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The generator writes one global config per AnalysisMode in CodeStyle/Tools/Program.cs. -->
+    <_CodeStyleAnalysisMode Include="default;none;minimum;recommended;all" />
+    <_CodeStyleConfig Include="@(_CodeStyleAnalysisMode->'config/analysislevelstyle_%(Identity).globalconfig')" />
+    <_CSharpCodeStyleManifestPath Include="$(_CSharpCodeStyleTargets);@(_CodeStyleConfig)" RelativePath="%(Identity)" />
+    <_VisualBasicCodeStyleManifestPath Include="$(_VisualBasicCodeStyleTargets);@(_CodeStyleConfig)" RelativePath="%(Identity)" />
+    <_CSharpCodeStyleManifest Include="@(_CSharpCodeStyleManifestPath->'$(_CSharpCodeStyleManifestDir)/%(Identity)')" />
+    <_VisualBasicCodeStyleManifest Include="@(_VisualBasicCodeStyleManifestPath->'$(_VisualBasicCodeStyleManifestDir)/%(Identity)')" />
+    <_CodeStyleGeneratorInput Include="$(GenBuildDotNetHost);$(_CodeStyleAnalyzer);$(_CodeStyleGenerator);
+      $(_CodeStyleGeneratorDir)CodeStyleConfigFileGenerator.deps.json;$(_CodeStyleGeneratorDir)CodeStyleConfigFileGenerator.runtimeconfig.json;
+      $(_CodeStyleGeneratorDir)Microsoft.CodeAnalysis.dll;$(_CodeStyleGeneratorDir)Microsoft.CodeAnalysis.CSharp.dll;$(_CodeStyleGeneratorDir)Microsoft.CodeAnalysis.VisualBasic.dll" />
+  </ItemGroup>
+
+  <Target Name="GenerateAnalyzerManifests" DependsOnTargets="BuildComponents">
+    <Exec Condition="'$(MSBuildHardenedGraph)' != 'true'"
+          Command="&quot;$(GenBuildDotNetHost)&quot; --roll-forward Major &quot;$(_CodeStyleGenerator)&quot; CSharp &quot;$(_CSharpCodeStyleManifestDir)&quot; $(_CSharpCodeStyleTargets) &quot;$(_CodeStyleAnalyzer);$(_CSharpCodeStyleAnalyzer)&quot;" />
+    <Exec Condition="'$(MSBuildHardenedGraph)' != 'true'"
+          Command="&quot;$(GenBuildDotNetHost)&quot; --roll-forward Major &quot;$(_CodeStyleGenerator)&quot; VisualBasic &quot;$(_VisualBasicCodeStyleManifestDir)&quot; $(_VisualBasicCodeStyleTargets) &quot;$(_CodeStyleAnalyzer);$(_VisualBasicCodeStyleAnalyzer)&quot;" />
+    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true'"
+                  Executable="$(GenBuildDotNetHost)"
+                  Arguments="--roll-forward;Major;$(_CodeStyleGenerator);CSharp;$(_CSharpCodeStyleManifestDir);$(_CSharpCodeStyleTargets);$(_CodeStyleAnalyzer)%3B$(_CSharpCodeStyleAnalyzer)"
+                  EnvironmentVariables="DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
+                  DeclaredInputs="@(_CodeStyleGeneratorInput);$(_CSharpCodeStyleAnalyzer)"
+                  DeclaredOutputs="@(_CSharpCodeStyleManifest)" />
+    <DeclaredExec Condition="'$(MSBuildHardenedGraph)' == 'true'"
+                  Executable="$(GenBuildDotNetHost)"
+                  Arguments="--roll-forward;Major;$(_CodeStyleGenerator);VisualBasic;$(_VisualBasicCodeStyleManifestDir);$(_VisualBasicCodeStyleTargets);$(_CodeStyleAnalyzer)%3B$(_VisualBasicCodeStyleAnalyzer)"
+                  EnvironmentVariables="DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
+                  DeclaredInputs="@(_CodeStyleGeneratorInput);$(_VisualBasicCodeStyleAnalyzer)"
+                  DeclaredOutputs="@(_VisualBasicCodeStyleManifest)" />
+  </Target>
+</Project>
