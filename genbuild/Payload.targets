@@ -3,6 +3,7 @@
     genbuild.proj imports this into component requests. GetGenBuildPayload returns the files the build places in
     OutDir, from the same item sets Common and the SDK copy, so the caller can stage them without enumerating the
     output directory. RelativePath is the file's path below OutDir; GenBuildProject names the producing project.
+    Projects that write other files to OutDir add them as GenBuildPayload items with RelativePath metadata.
   -->
   <Target Name="GetGenBuildPayload" DependsOnTargets="Build" Returns="@(_GenBuildPayload)">
     <PropertyGroup>
@@ -27,6 +28,7 @@
       <_GenBuildPayload Include="@(_SourceItemsToCopyToOutputDirectoryIfDifferent->'$(_GenBuildOutDir)%(TargetPath)')" RelativePath="%(_SourceItemsToCopyToOutputDirectoryIfDifferent.TargetPath)" />
       <_GenBuildPayload Include="$(ProjectDepsFilePath)" Condition="'$(GenerateDependencyFile)' == 'true'" RelativePath="$(ProjectDepsFileName)" />
       <_GenBuildPayload Include="$(ProjectRuntimeConfigFilePath)" Condition="'$(GenerateRuntimeConfigurationFiles)' == 'true'" RelativePath="$(ProjectRuntimeConfigFileName)" />
+      <_GenBuildPayload Include="@(GenBuildPayload)" />
       <_GenBuildPayload GenBuildProject="$(MSBuildProjectName)" />
     </ItemGroup>
   </Target>
