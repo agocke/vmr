@@ -113,7 +113,9 @@ When bootstrapping with genbuild, run Restore with the same SDK path,
 configuration, and app artifacts directory as Build. Restore records the
 targeting-pack version and `PrunePackageData` membership in a `.bootstrap-sdk.props`
 import under `obj/hardened` (or `GenBuildAppArtifactsDirectory/hardened`).
-Run Restore again when the bootstrap SDK changes.
+Run Restore again when the bootstrap SDK changes. By default, component Restore
+and Build use the executing seed's Arcade and XLIFF tools. Use a freshly
+assembled seed so both integrations come from the same build.
 
 To build the app and pack its runtime task integrations together, use a unique
 package version:

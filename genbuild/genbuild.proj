@@ -27,8 +27,13 @@
     <_ComponentProperties>GenBuildMSBuildFrameworkAssembly=$(GenBuildMSBuildFrameworkAssembly);GenBuildMSBuildUtilitiesAssembly=$(GenBuildMSBuildUtilitiesAssembly);GenBuildMSBuildArtifactsDirectory=$(GenBuildMSBuildArtifactsDirectory);GenBuildRoslynArtifactsDirectory=$(GenBuildRoslynArtifactsDirectory);GenBuildTaskPackageVersion=$(GenBuildTaskPackageVersion)</_ComponentProperties>
     <_AppBuildArguments Condition="'$(GenBuildAppArtifactsDirectory)' != ''">-p:GenBuildAppArtifactsDirectory=&quot;$([MSBuild]::NormalizeDirectory('$(GenBuildAppArtifactsDirectory)'))&quot; -p:ArtifactsDirectory=&quot;$([MSBuild]::NormalizeDirectory('$(GenBuildAppArtifactsDirectory)', 'nuget'))&quot;</_AppBuildArguments>
     <_AppProperties Condition="'$(GenBuildAppArtifactsDirectory)' != ''">GenBuildAppArtifactsDirectory=$([MSBuild]::NormalizeDirectory('$(GenBuildAppArtifactsDirectory)'));ArtifactsDirectory=$([MSBuild]::NormalizeDirectory('$(GenBuildAppArtifactsDirectory)', 'nuget'))</_AppProperties>
+    <!-- Use the executing seed's Arcade tools, not the toolset being assembled. -->
+    <_BootstrapArcadeProperties Condition="('$(MSBuildRestoreGraphInputs)' == 'true' or '$(MSBuildHardenedGraph)' == 'true') and '$(ArcadeSdkDir)' == ''">ArcadeSdkDir=$([MSBuild]::NormalizeDirectory('$(MSBuildToolsPath)', 'Arcade', 'Sdk', 'tools'))</_BootstrapArcadeProperties>
+    <_BootstrapArcadeProperties Condition="'$(_BootstrapArcadeProperties)' != '' and '$(ArcadeXliffTasksRoot)' == '' and '$(MicrosoftDotNetXliffTasksVersion)' == '' and '$(MicrosoftDotNetXliffTasksPackageVersion)' == ''">$(_BootstrapArcadeProperties);ArcadeXliffTasksRoot=$([MSBuild]::NormalizeDirectory('$(MSBuildToolsPath)', 'Arcade', 'XliffTasks'))</_BootstrapArcadeProperties>
+    <!-- An explicit global value prevents MicroBuild from searching for optional plugins in NuGet projects. -->
+    <_BootstrapMicroBuildProperties Condition="('$(MSBuildRestoreGraphInputs)' == 'true' or '$(MSBuildHardenedGraph)' == 'true') and '$(MicroBuildPluginDirectory)' == ''">MicroBuildPluginDirectory=$(MicroBuildOverridePluginDirectory)</_BootstrapMicroBuildProperties>
     <!-- Components return the files they place in their output directories; see Payload.targets. -->
-    <_ComponentRequestProperties>Configuration=$(Configuration);$(_ComponentProperties);CustomAfterMicrosoftCommonTargets=$(MSBuildThisFileDirectory)Payload.targets</_ComponentRequestProperties>
+    <_ComponentRequestProperties>Configuration=$(Configuration);$(_ComponentProperties);$(_BootstrapArcadeProperties);$(_BootstrapMicroBuildProperties);CustomAfterMicrosoftCommonTargets=$(MSBuildThisFileDirectory)Payload.targets</_ComponentRequestProperties>
     <!-- Project requests inherit this project's global properties; these only configure the root. -->
     <_RootOnlyProperties>GenBuildOutputDirectory;GenBuildBootstrapSdk;GenBuildDotNetHost;GenBuildCCompiler;GenBuildCCompilerSearchPath;GenBuildNativeToolchainProps;GenBuildSkipComponentBuild;GenBuildToolPackageVersion</_RootOnlyProperties>
     <_BootstrapResxTaskDirectory Condition="'$(GenBuildAppArtifactsDirectory)' == ''">$(GenBuildRoot)artifacts/obj/genbuild-bootstrap/$(Configuration)/</_BootstrapResxTaskDirectory>
@@ -119,7 +124,7 @@
       <_AppProject Include="$(MSBuildThisFileDirectory)tasks/GenBuild.Tasks.csproj" AdditionalProperties="GenBuildToolsetDirectory=$(GenBuildToolsetDirectory);$(_ComponentProperties)" />
       <_AppProject Include="$(MSBuildThisFileDirectory)genbuild.csproj" AdditionalProperties="OutputPath=$(GenBuildOutputDirectory)" />
       <_AppProject Include="$(MSBuildThisFileDirectory)toolset/Toolset.csproj"
-                   AdditionalProperties="GenBuildTargetingPackVersion=$(GenBuildTargetingPackVersion);GenBuildMSBuildDepsFile=$(_MSBuildOutput)MSBuild.deps.json;GenBuildToolsetDirectory=$(GenBuildToolsetDirectory)" />
+                   AdditionalProperties="GenBuildTargetingPackVersion=$(GenBuildTargetingPackVersion);GenBuildMSBuildDepsFile=$(_MSBuildOutput)MSBuild.deps.json;GenBuildToolsetDirectory=$(GenBuildToolsetDirectory);$(_BootstrapMicroBuildProperties)" />
       <_AppProject Include="$(MSBuildThisFileDirectory)sdk-tools/GenBuild.SdkTools.csproj" AdditionalProperties="GenBuildToolsetDirectory=$(GenBuildToolsetDirectory);$(_BootstrapResxProperty)" />
     </ItemGroup>
   </Target>
