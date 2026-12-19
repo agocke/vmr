@@ -1,0 +1,78 @@
+name: genbuild PR
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: genbuild-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Build genbuild (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the .NET SDK
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          # Use a serviced SDK allowed by global.json's roll-forward policy.
+          dotnet-version: '11.0.x'
+          dotnet-quality: ga
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/genbuild-dotnet
+
+      - name: Install native build and test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential clang ninja-build zlib1g-dev
+
+      - name: Install BuildXL
+        run: |
+          tools="$RUNNER_TEMP/genbuild-tools"
+          dotnet tool install agtest.bxl.tool --version 0.2.0-ci.15.bdab17d \
+            --tool-path "$tools" --source https://api.nuget.org/v3/index.json
+          echo "$tools" >> "$GITHUB_PATH"
+
+      - name: Build the standalone app
+        run: |
+          mkdir -p artifacts/log/genbuild/Release
+          dotnet msbuild genbuild/genbuild.proj -p:Configuration=Release -m:1 -nr:false \
+            '-bl:artifacts/log/genbuild/Release/genbuild-{}.binlog'
+
+      - name: Check the assembled app
+        run: |
+          app=artifacts/bin/genbuild/Release
+          test -x "$app/toolset/read-sandbox/genbuild-landlock"
+          test -x "$app/toolset/action-host/MSBuild.ActionTaskClient"
+          dotnet "$app/genbuild.dll" --help
+
+      - name: Run genbuild smoke tests
+        run: |
+          # Stage the runtime-only host under the checkout so BuildXL can seal it.
+          runtime="$PWD/artifacts/obj/genbuild-ci-runtime"
+          mkdir -p "$runtime"
+          cp -a "$DOTNET_ROOT"/{dotnet,host,shared} "$runtime/"
+          test -z "$("$runtime/dotnet" --list-sdks)"
+          dotnet msbuild genbuild/tests/Smoke.proj -t:Test -nr:false \
+            "-p:GenBuildTestHost=$runtime/dotnet" \
+            '-bl:artifacts/log/genbuild/Release/smoke-{}.binlog'
+
+      - name: Upload build and smoke logs on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: genbuild-linux-logs
+          path: |
+            artifacts/log/genbuild/Release/*.binlog
+            artifacts/obj/genbuild-smoke/**/*.binlog
+            artifacts/obj/genbuild-smoke/**/BuildXL.log
+          if-no-files-found: ignore
+          retention-days: 7

@@ -532,14 +532,27 @@ runtime host, managed host, task assembly and tracked dependencies when the
 action runs. Workers exit after two idle minutes. `Csc` itself is the
 compiler client: it contacts the separate Roslyn `VBCSCompiler` server,
 with the usual command-line fallback. Both backends can share these processes.
-Before replacing the toolset in place, stop both from the same empty
-environment as the actions. For the default app built from the VMR root:
+Before replacing the toolset in place, stop both processes. For the default
+app built from the VMR root:
 
-```sh
+```bash
 toolset="$PWD/artifacts/bin/genbuild/Release/toolset"
-env -i "$toolset/action-host/MSBuild.ActionTaskClient" --shutdown
-env -i "$(command -v dotnet)" exec --roll-forward Major "$toolset/Roslyn/bincore/VBCSCompiler.dll" -shutdown
+stop_genbuild_servers() {
+  env -i "$toolset/action-host/MSBuild.ActionTaskClient" --shutdown &&
+    env -i "$@" "$(command -v dotnet)" exec --roll-forward Major \
+      "$toolset/Roslyn/bincore/VBCSCompiler.dll" -shutdown
+}
 ```
+
+For the default graph, call `stop_genbuild_servers` without arguments. If
+`MSBuildActionEnvironment` captured `XDG_*` variables for the compiler server,
+pass those same `NAME=value` assignments, for example
+`stop_genbuild_servers "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"` if that value has
+not changed. Dropping `XDG_RUNTIME_DIR` can make Roslyn report success without
+finding the server. Leave variables that were unset at launch unset.
+Use the same `XDG_RUNTIME_DIR` for ordinary and graph builds that share a
+toolset: different values can put their mutexes in separate namespaces while
+both servers use the same socket.
 
 ## Action-host staged file access
 
@@ -850,19 +863,28 @@ or universal hermeticity.
 
 ## Smoke checks
 
-Install Ninja and build the app first. Then run from the VMR root, replacing
-the host path with an absolute path to `dotnet` (`dotnet.exe` on Windows):
+The checks require both Ninja (`ninja`) and BuildXL (`bxl`) on `PATH`.
+Install `bxl` from the unlisted `agtest.bxl.tool` NuGet package by specifying
+the version explicitly:
+
+```sh
+dotnet tool install --global agtest.bxl.tool --version 0.2.0-ci.15.bdab17d
+```
+
+Build the app first, then run from the VMR root, replacing the host path with
+an absolute path to `dotnet` (`dotnet.exe` on Windows):
 
 ```sh
 dotnet msbuild genbuild/tests/Smoke.proj -p:GenBuildTestHost=/absolute/path/to/dotnet -bl:{}
 ```
 
 The checks cover CLI failures, paths with spaces, graph-only construction,
-independent Ninja execution, explicit NuGet project-style classification, SDK
-duplicate-item, executable-reference and filename-only WinMD validation, exact
-editorconfig and framework attribute generation, assembly version derivation,
-cache-free assembly generation, source-root mapping, exact SourceLink publication
-with all four packaged providers, SDK Restore, standalone C# compilation,
+independent BuildXL and Ninja execution, explicit NuGet project-style
+classification, SDK duplicate-item, executable-reference and filename-only
+WinMD validation, exact editorconfig and framework attribute generation,
+assembly version derivation, cache-free assembly generation, source-root mapping,
+exact SourceLink publication with all four packaged providers, SDK Restore,
+standalone C# compilation,
 dependency/runtime-configuration publication and final assembly/reference/PDB
 copying. They also check cleanup-free SDK Build graph construction and independent
 execution through final artifact publication and program startup on the external

@@ -3,8 +3,9 @@
   <UsingTask TaskName="GenBuild.Tasks.DeclaredExec" AssemblyFile="$(GenBuildTasksAssembly)"
              Condition="'$(GenBuildTasksAssembly)' != ''" />
   <Target Name="Build">
+    <!-- Use one redirect because BuildXL's Linux interposer can lose GNU cat writes to append-mode stdout. -->
     <DeclaredExec Executable="/bin/sh"
-                  Arguments="-c;printf '%s|%s|%s|' &quot;$1&quot; &quot;$GREETING&quot; &quot;${HOME-unset}&quot; &gt; &quot;$2&quot; &amp;&amp; cat &quot;${3#@}&quot; &gt;&gt; &quot;$2&quot;;sh;two words;out/result.txt"
+                  Arguments="-c;{ printf '%s|%s|%s|' &quot;$1&quot; &quot;$GREETING&quot; &quot;${HOME-unset}&quot; &amp;&amp; cat &quot;${3#@}&quot;%3B } &gt; &quot;$2&quot;;sh;two words;out/result.txt"
                   ResponseFileCommands="response text"
                   EnvironmentVariables="GREETING=hello world"
                   DeclaredInputs="/bin/sh"
