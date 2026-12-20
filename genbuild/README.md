@@ -207,6 +207,13 @@ bxl /c:path/obj/genbuild/config.dsc
 
 Restore, graph generation and graph execution remain separate steps.
 
+To publish a Linux x64 prerelease of the tool, push a `genbuild-v<version>` tag on a
+`genbuild` commit, for example `genbuild-v12.0.0-genbuild.bootstrap.3`. The
+[release workflow](../.github/workflows/genbuild-release.yml) packs that commit,
+installs the package into a clean tool path, runs the smoke tests against the
+installed tool on a runtime-only host, and attaches the `.nupkg` and its SHA-256
+to a GitHub prerelease. Use a new version for each release.
+
 Before direct tool planning, the standalone pipeline was validated for runtime's managed-libraries
 Release/net11.0/linux-x64 profile after deleting normal runtime artifacts, using
 fresh component outputs and an empty private package cache. The runtime-only

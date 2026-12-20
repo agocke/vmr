@@ -1,0 +1,158 @@
+name: genbuild release
+
+# Push a genbuild-v<version> tag on a genbuild commit to publish that commit's tool package.
+on:
+  push:
+    tags:
+      - 'genbuild-v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: genbuild-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Pack and validate the genbuild tool (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Validate the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#genbuild-v}"
+          # A prerelease label keeps these seeds distinct from any future stable package.
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]; then
+            echo "::error::'$VERSION' is not a SemVer prerelease version."
+            exit 1
+          fi
+          # Publish only commits reachable from genbuild.
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/genbuild...$GITHUB_SHA" --jq .status)
+          if [[ "$status" != behind && "$status" != identical ]]; then
+            echo "::error::$GITHUB_SHA is not on the genbuild branch (compare status: $status)."
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the .NET SDK
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '11.0.x'
+          dotnet-quality: ga
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/genbuild-dotnet
+
+      - name: Install native build and test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential clang ninja-build zlib1g-dev
+
+      - name: Install BuildXL
+        run: |
+          tools="$RUNNER_TEMP/genbuild-tools"
+          dotnet tool install agtest.bxl.tool --version 0.2.0-ci.15.bdab17d \
+            --tool-path "$tools" --source https://api.nuget.org/v3/index.json
+          echo "$tools" >> "$GITHUB_PATH"
+
+      - name: Build and pack the tool
+        run: |
+          mkdir -p artifacts/log/genbuild/Release
+          dotnet msbuild -restore genbuild/genbuild.proj -t:PackGenBuildTool -p:Configuration=Release \
+            "-p:GenBuildToolPackageVersion=$VERSION" -m:1 -nr:false \
+            '-bl:artifacts/log/genbuild/Release/pack-{}.binlog'
+
+      - name: Install the package into a clean tool path
+        run: |
+          feed=artifacts/bin/genbuild/Release/packages
+          tools="$PWD/artifacts/obj/genbuild-release/tools"
+          NUGET_PACKAGES="$RUNNER_TEMP/genbuild-release-packages" \
+            dotnet tool install Microsoft.DotNet.GenBuild --version "$VERSION" \
+              --tool-path "$tools" --source "$PWD/$feed"
+          app=$(find "$tools/.store" -type f -path '*/tools/net11.0/any/genbuild-tool.dll' -print -quit)
+          test -n "$app"
+          app_dir=$(dirname "$app")
+          # NuGet extraction must preserve the native helpers' paths and executable bits.
+          test -x "$app_dir/toolset/read-sandbox/genbuild-landlock"
+          test -x "$app_dir/toolset/action-host/MSBuild.ActionTaskClient"
+          "$tools/genbuild" --help
+          echo "GENBUILD_APP=$app" >> "$GITHUB_ENV"
+
+      - name: Run smoke tests against the installed tool
+        run: |
+          # Stage the runtime-only host under the checkout so BuildXL can seal it.
+          runtime="$PWD/artifacts/obj/genbuild-ci-runtime"
+          mkdir -p "$runtime"
+          cp -a "$DOTNET_ROOT"/{dotnet,host,shared} "$runtime/"
+          test -z "$("$runtime/dotnet" --list-sdks)"
+          dotnet msbuild genbuild/tests/Smoke.proj -t:Test -nr:false \
+            "-p:GenBuildApp=$GENBUILD_APP" "-p:GenBuildTestHost=$runtime/dotnet" \
+            '-bl:artifacts/log/genbuild/Release/smoke-{}.binlog'
+
+      - name: Stage the release assets
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          cp "artifacts/bin/genbuild/Release/packages/Microsoft.DotNet.GenBuild.$VERSION.nupkg" "$RUNNER_TEMP/release/"
+          cd "$RUNNER_TEMP/release"
+          sha256sum "Microsoft.DotNet.GenBuild.$VERSION.nupkg" > "Microsoft.DotNet.GenBuild.$VERSION.nupkg.sha256"
+          cat "Microsoft.DotNet.GenBuild.$VERSION.nupkg.sha256"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: genbuild-tool-package
+          path: ${{ runner.temp }}/release/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload build and smoke logs on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: genbuild-release-logs
+          path: |
+            artifacts/log/genbuild/Release/*.binlog
+            artifacts/obj/genbuild-smoke/**/*.binlog
+            artifacts/obj/genbuild-smoke/**/BuildXL.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: Publish the GitHub prerelease
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: genbuild-tool-package
+          path: release
+
+      - name: Create the prerelease
+        run: |
+          tag="$GITHUB_REF_NAME"
+          VERSION="${tag#genbuild-v}"
+          cat > notes.md <<EOF
+          Linux x64 prerelease of the \`Microsoft.DotNet.GenBuild\` .NET tool, built from $GITHUB_SHA.
+
+          The package includes Linux x64 native helpers. It requires a .NET 11 runtime, plus Ninja or BuildXL to execute graphs.
+
+          \`\`\`sh
+          gh release download $tag --repo $GITHUB_REPOSITORY --dir genbuild-feed
+          (cd genbuild-feed && sha256sum -c Microsoft.DotNet.GenBuild.$VERSION.nupkg.sha256)
+          dotnet tool install --tool-path ./tools --source ./genbuild-feed Microsoft.DotNet.GenBuild --version $VERSION
+          \`\`\`
+          EOF
+          # Fails rather than replacing assets if a release for this tag already exists.
+          gh release create "$tag" release/* --verify-tag --prerelease \
+            --title "genbuild $VERSION (Linux x64)" --notes-file notes.md

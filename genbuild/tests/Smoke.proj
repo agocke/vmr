@@ -11,6 +11,8 @@
     <!-- The interposing sandbox works whether or not the BuildXL package deploys its eBPF runner. -->
     <GenBuildBxlArguments Condition="'$(GenBuildBxlArguments)' == ''">/server- /enableLinuxEBPFSandbox- /logOutput:FullOutputOnError</GenBuildBxlArguments>
     <_AppDirectory>$([System.IO.Path]::GetDirectoryName('$(GenBuildApp)'))</_AppDirectory>
+    <!-- The stock app is genbuild.dll; the installed tool's entry point is genbuild-tool.dll. -->
+    <_AppRuntimeConfig>$([System.IO.Path]::ChangeExtension('$(GenBuildApp)', '.runtimeconfig.json'))</_AppRuntimeConfig>
     <!-- Both executors use this toolset without an inherited XDG_RUNTIME_DIR for .NET's named mutexes. -->
     <_CompilerServerStop>
 dll='$([System.IO.Path]::GetFullPath('$(_AppDirectory)/toolset/Roslyn/bincore/VBCSCompiler.dll'))'
@@ -381,7 +383,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <CallTarget Targets="TestFrameworkPackageReferences" />
     <WriteLinesToFile File="$(_TestDirectory)compile.rsp" Lines="@(_CompileReference->'-r:&quot;%(Identity)&quot;');&quot;$(_TestDirectory)HelloWorld.cs&quot;" Overwrite="true" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:exe -out:&quot;$(_TestDirectory)HelloWorld.dll&quot; @&quot;$(_TestDirectory)compile.rsp&quot;" />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json" DestinationFiles="$(_TestDirectory)HelloWorld.runtimeconfig.json" />
+    <Copy SourceFiles="$(_AppRuntimeConfig)" DestinationFiles="$(_TestDirectory)HelloWorld.runtimeconfig.json" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_TestDirectory)HelloWorld.dll&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" ItemName="_ProgramOutput" />
     </Exec>
@@ -1394,7 +1396,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <Error Condition="'@(_ForwardedFrameworkReference)' == ''" Text="The verifier requires prepared framework references." />
     <WriteLinesToFile File="$(_ForwardedRoot)compile.rsp" Lines="@(_ForwardedFrameworkReference->'-r:&quot;%(Identity)&quot;')" Overwrite="true" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:exe -out:&quot;$(_ForwardedRoot)Verifier.dll&quot; @&quot;$(_ForwardedRoot)compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)RuntimeForwardedTypesVerifier.cs&quot;" />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json" DestinationFiles="$(_ForwardedRoot)Verifier.runtimeconfig.json" />
+    <Copy SourceFiles="$(_AppRuntimeConfig)" DestinationFiles="$(_ForwardedRoot)Verifier.runtimeconfig.json" />
     <Exec Command="$(_App) build &quot;$(_ForwardedRoot)action/RuntimeForwardedTypes.csproj&quot; $(_ForwardedArguments) -p:MSBuildEmitActionGraph=&quot;$(_ForwardedRoot)action/build.ninja&quot;" />
     <Error Condition="Exists('$(_ForwardedRoot)action/$(_ForwardedSource)') or Exists('$(_ForwardedRoot)action/$(_ForwardedAssembly)') or Exists('$(_ForwardedRoot)action/bin')"
            Text="Construction must not generate or compile forwarded-type source." />
@@ -2837,7 +2839,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <WriteLinesToFile File="$(_ClearVersionRoot)inputs/bad.dll" Lines="not a PE file" Overwrite="true" />
     <Copy SourceFiles="$(MSBuildThisFileDirectory)GenFacades/ClearVersion.proj" DestinationFolder="$(_ClearVersionRoot)%(_ClearVersionCase.Identity)" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:exe -out:&quot;$(_ClearVersionRoot)Verifier.dll&quot; @&quot;$(_TestDirectory)genfacades/compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)GenFacades/ClearVersionVerifier.cs&quot;" />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json" DestinationFiles="$(_ClearVersionRoot)Verifier.runtimeconfig.json" />
+    <Copy SourceFiles="$(_AppRuntimeConfig)" DestinationFiles="$(_ClearVersionRoot)Verifier.runtimeconfig.json" />
     <Exec Command="$(_App) build &quot;$(_ClearVersionRoot)%(_ClearVersionPair.Action)/ClearVersion.proj&quot; -p:GenFacadesForceZeroVersionSeedsDebugMode=%(_ClearVersionPair.Debug) -p:MSBuildEmitActionGraph=&quot;$(_ClearVersionRoot)%(_ClearVersionPair.Action)/build.ninja&quot;" />
     <Error Condition="Exists('$(_ClearVersionRoot)%(_ClearVersionPair.Action)/obj') or Exists('$(_ClearVersionRoot)%(_ClearVersionPair.Action)/bin')"
            Text="Reference clearing construction must not prebuild or rewrite the future compiler output." />
@@ -3949,7 +3951,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
                       !$([System.IO.File]::ReadAllText('$(_VbcRoot)short/project/resource-items.txt').Contains('|Fixture.Root.Strings.fr|')) or
                       !$([System.IO.File]::ReadAllText('$(_VbcRoot)short/project/resource-items.txt').Contains('|Fixture.Root.data.txt|Fixture.Root.data.txt|fr|true'))"
            Text="VB resource naming must match ordinary root-namespace, flattened linked path and culture metadata." />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json" DestinationFiles="$(_VbcRoot)%(_VbcResult.Identity)/project/obj/Hello.runtimeconfig.json" />
+    <Copy SourceFiles="$(_AppRuntimeConfig)" DestinationFiles="$(_VbcRoot)%(_VbcResult.Identity)/project/obj/Hello.runtimeconfig.json" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_VbcRoot)%(_VbcResult.Identity)/project/obj/Hello.dll&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" ItemName="_VbcProgramOutput" />
     </Exec>
@@ -4057,7 +4059,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     </PropertyGroup>
     <Error Condition="$(_ReadEnforcedGraph.Contains('MSBuild.ActionTaskClient')) or !$(_ReadEnforcedGraph.Contains('genbuild-landlock')) or !$(_ReadEnforcedGraph.Contains('/csc.dll'))"
            Text="Enforced reads must select isolated C# compilation even when shared compilation was requested." />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json"
+    <Copy SourceFiles="$(_AppRuntimeConfig)"
           DestinationFiles="$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.runtimeconfig.json" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_TestDirectory)%(_SandboxedCompiler.RelativeDir)obj/Hello.dll&quot;" />
   </Target>
@@ -4231,7 +4233,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     </GetFileHash>
     <Error Condition="'@(_CscPeHash->'%(FileHash)'->Distinct()->Count())' != '1' or '@(_CscPdbHash->'%(FileHash)'->Distinct()->Count())' != '1' or '@(_CscRefHash->'%(FileHash)'->Distinct()->Count())' != '1'"
            Text="Relocated compiler actions, including analyzers and the Regex generator, must produce identical assemblies and portable PDBs." />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json" DestinationFiles="$(_TestDirectory)csc/%(_CscRelocation.Identity)/project/obj/Hello.runtimeconfig.json" />
+    <Copy SourceFiles="$(_AppRuntimeConfig)" DestinationFiles="$(_TestDirectory)csc/%(_CscRelocation.Identity)/project/obj/Hello.runtimeconfig.json" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_TestDirectory)csc/short/project/obj/Hello.dll&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" ItemName="_CscProgramOutput" />
     </Exec>
@@ -4251,7 +4253,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <Error Condition="'@(_CscGeneratedSource)' == '' or !Exists('$(_CscGeneratedRoot)generated.tree.zip') or
                       !Exists('$(_CscGeneratedRoot)generated.tree.json')"
            Text="The compiler must materialize generated sources with their owned-tree archive and receipt." />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json" DestinationFiles="$(_CscGeneratedRoot)obj/Hello.runtimeconfig.json" />
+    <Copy SourceFiles="$(_AppRuntimeConfig)" DestinationFiles="$(_CscGeneratedRoot)obj/Hello.runtimeconfig.json" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_CscGeneratedRoot)obj/Hello.dll&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" ItemName="_CscGeneratedProgramOutput" />
     </Exec>
@@ -4272,7 +4274,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
                       Exists('$(_TestDirectory)csc/resource-graph/project/obj/Hello.dll')"
            Text="Resource graph construction must accept generated RESX inputs without producing resources or assemblies." />
     <Exec WorkingDirectory="$(_TestDirectory)csc/resource-graph/project" Command="ninja -f obj/genbuild/build.ninja" />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json" DestinationFiles="$(_TestDirectory)csc/resource-graph/project/obj/Hello.runtimeconfig.json" />
+    <Copy SourceFiles="$(_AppRuntimeConfig)" DestinationFiles="$(_TestDirectory)csc/resource-graph/project/obj/Hello.runtimeconfig.json" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_TestDirectory)csc/resource-graph/project/obj/Hello.dll&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" ItemName="_CscResourceProgramOutput" />
     </Exec>
@@ -4284,7 +4286,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
                       Exists('$(_TestDirectory)csc/resource-accessors/project/obj/Hello.dll')"
            Text="Resource-source construction must schedule a future RESX input and source output without executing either producer." />
     <Exec WorkingDirectory="$(_TestDirectory)csc/resource-accessors/project" Command="ninja -f obj/genbuild/build.ninja" />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json" DestinationFiles="$(_TestDirectory)csc/resource-accessors/project/obj/Hello.runtimeconfig.json" />
+    <Copy SourceFiles="$(_AppRuntimeConfig)" DestinationFiles="$(_TestDirectory)csc/resource-accessors/project/obj/Hello.runtimeconfig.json" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; &quot;$(_TestDirectory)csc/resource-accessors/project/obj/Hello.dll&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" ItemName="_CscAccessorProgramOutput" />
     </Exec>
@@ -4933,7 +4935,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <WriteLinesToFile File="$(_ApiCompatRoot)compile.rsp" Lines="@(_ApiCompatSeedReference->'-r:&quot;%(Identity)&quot;')" Overwrite="true" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:library -define:CONTRACT -out:&quot;$(_ApiCompatRoot)contract/ApiCompatFixture.dll&quot; @&quot;$(_ApiCompatRoot)compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)ApiCompat/Compatible.cs&quot;" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:exe -out:&quot;$(_ApiCompatRoot)Verifier.dll&quot; @&quot;$(_ApiCompatRoot)compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)ApiCompat/Verifier.cs&quot;" />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json" DestinationFiles="$(_ApiCompatRoot)Verifier.runtimeconfig.json" />
+    <Copy SourceFiles="$(_AppRuntimeConfig)" DestinationFiles="$(_ApiCompatRoot)Verifier.runtimeconfig.json" />
     <Exec Command="$(_App) restore &quot;$(_ApiCompatRoot)cross-targeting/ApiCompat.csproj&quot; $(_ApiCompatArguments) -p:ApiCompatCrossTargeting=true -p:TargetFramework=net11.0" />
     <Exec Command="$(_App) restore &quot;$(_ApiCompatRoot)cross-targeting/ApiCompat.csproj&quot; $(_ApiCompatArguments) -p:ApiCompatCrossTargeting=true -p:TargetFramework=net11.0-windows" />
     <Exec Command="$(_App) restore &quot;$(_ApiCompatRoot)cross-visualbasic/ApiCompat.vbproj&quot; $(_ApiCompatArguments) -p:TargetFramework=net11.0" />
@@ -5198,7 +5200,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <WriteLinesToFile File="$(_ApiCompatProducedRoot)compile.rsp" Lines="@(_ApiCompatProducedFrameworkReference->'-r:&quot;%(Identity)&quot;')" Overwrite="true" />
     <Exec Command="$(_ApiCompatProducedCompiler) -out:&quot;$(_ApiCompatProducedRoot)compile/Dependency.dll&quot; @&quot;$(_ApiCompatProducedRoot)compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)ApiCompat/Dependency.cs&quot;" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:exe -out:&quot;$(_ApiCompatProducedRoot)Verifier.dll&quot; @&quot;$(_ApiCompatProducedRoot)compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)ApiCompat/Verifier.cs&quot;" />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json" DestinationFiles="$(_ApiCompatProducedRoot)Verifier.runtimeconfig.json" />
+    <Copy SourceFiles="$(_AppRuntimeConfig)" DestinationFiles="$(_ApiCompatProducedRoot)Verifier.runtimeconfig.json" />
     <Exec Command="$(_ApiCompatProducedCompiler) -define:%(_ApiCompatProducedCase.ContractDefines) -r:&quot;$(_ApiCompatProducedRoot)compile/Dependency.dll&quot; -out:&quot;%(_ApiCompatProducedCase.Root)contract/ApiCompatFixture.dll&quot; @&quot;$(_ApiCompatProducedRoot)compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)ApiCompat/Compatible.cs&quot;" />
     <Copy SourceFiles="$(_ApiCompatProducedRoot)compile/Dependency.dll" DestinationFiles="%(_ApiCompatProducedCopy.Root)inputs/Dependency.dll" />
     <WriteLinesToFile File="$(_ApiCompatProducedRoot)precedence/inputs/Dependency.dll" Lines="An explicit reference must win over this produced directory candidate." Overwrite="true" />
@@ -5352,7 +5354,7 @@ env -i '$(GenBuildTestHost)' exec --roll-forward Major "$dll" -shutdown || exit 
     <WriteLinesToFile File="$(_GeneratedRoot)compile.rsp" Lines="@(_GeneratedCompilerReference->'-r:&quot;%(Identity)&quot;')" Overwrite="true" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:library -deterministic+ -out:&quot;$(_GeneratedRoot)CompilerGeneratedGenerator.dll&quot; -r:&quot;$(_AppDirectory)/toolset/Roslyn/bincore/Microsoft.CodeAnalysis.dll&quot; @&quot;$(_GeneratedRoot)compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)CompilerGeneratedFiles/Generator.cs&quot;" />
     <Exec Command="&quot;$(GenBuildTestHost)&quot; --roll-forward Major &quot;$(_AppDirectory)/toolset/Roslyn/bincore/csc.dll&quot; -noconfig -nostdlib+ -target:exe -out:&quot;$(_GeneratedRoot)Verifier.dll&quot; @&quot;$(_GeneratedRoot)compile.rsp&quot; &quot;$(MSBuildThisFileDirectory)CompilerGeneratedFiles/Program.cs&quot;" />
-    <Copy SourceFiles="$(_AppDirectory)/genbuild.runtimeconfig.json" DestinationFiles="$(_GeneratedRoot)Verifier.runtimeconfig.json" />
+    <Copy SourceFiles="$(_AppRuntimeConfig)" DestinationFiles="$(_GeneratedRoot)Verifier.runtimeconfig.json" />
     <Exec Command="$(_App) restore &quot;%(_GeneratedDirectory.Identity)CompilerGeneratedFiles.csproj&quot; $(_GeneratedArguments)" />
     <Error Condition="Exists('%(_GeneratedDirectory.Identity)bin') or Exists('%(_GeneratedDirectory.Identity)obj/Debug/net11.0/CompilerGeneratedFixture.dll') or Exists('%(_GeneratedDirectory.Identity)obj/generated tree') or Exists('%(_GeneratedDirectory.Identity)obj/generated tree.tree.zip') or Exists('%(_GeneratedDirectory.Identity)obj/generated tree.tree.dd') or Exists('%(_GeneratedDirectory.Identity)obj/generated tree.tree.json')"
            Text="Consumer Restore must not compile or produce generated sources/archive." />
